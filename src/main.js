@@ -1,43 +1,109 @@
 import { createGame, placeBox, step, setDir } from "./engine.js";
 import { render } from "./render.js";
 
-const ctx = document.getElementById("game").getContext("2d");
-const overlay = document.getElementById("overlay");
-const hud = document.getElementById("hud");
-const btn = overlay.querySelector("button");
-const HS = "snake-high-score";
-const DIRS = { KeyW: "up", KeyS: "down", KeyA: "left", KeyD: "right",
-  ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
-let g, paused = false, last = 0;
+const startEl = document.getElementById("start");
+const pauseEl = document.getElementById("pause");
+const overEl = document.getElementById("over");
+const startBtn = document.getElementById("startBtn");
+const restartBtn = document.getElementById("restartBtn");
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
 
-const updateHud = () => hud.textContent = `Score ${g.score}  High ${localStorage.getItem(HS) || 0}`;
+const HS_KEY = "snake-high-score";
 
-function reset() {
-  g = createGame();
-  placeBox(g);
-  overlay.hidden = true;
-  updateHud();
+// Initial overlay state: start visible, pause and over hidden
+pauseEl.classList.add("hidden");
+overEl.classList.add("hidden");
+
+let g = null;
+let paused = false;
+let running = false;
+let lastTime = 0;
+
+function show(el) {
+  el.classList.remove("hidden");
 }
 
-function endGame() {
-  const hs = +localStorage.getItem(HS) || 0;
-  if (g.score > hs) localStorage.setItem(HS, g.score);
-  overlay.hidden = false;
+function hide(el) {
+  el.classList.add("hidden");
 }
 
-btn.addEventListener("click", reset);
-addEventListener("keydown", (e) => {
-  const dir = DIRS[e.code];
-  if (dir) { setDir(g, dir); e.preventDefault(); }
-  else if (e.code === "Space") { paused = !paused; e.preventDefault(); }
-});
+function makeGame() {
+  const game = createGame();
+  placeBox(game);
+  return game;
+}
 
-function loop(t) {
-  if (!paused && !g.over && t - last >= g.tickMs) { last = t; step(g); }
-  if (g.over) { if (overlay.hidden) endGame(); }
-  else { updateHud(); render(g, ctx); }
+function saveHighScore() {
+  const prev = Number(localStorage.getItem(HS_KEY) || "0");
+  if (g.score > prev) {
+    localStorage.setItem(HS_KEY, String(g.score));
+  }
+}
+
+function gameOver() {
+  saveHighScore();
+  hide(pauseEl);
+  show(overEl);
+  running = false;
+}
+
+function startGame() {
+  g = makeGame();
+  paused = false;
+  lastTime = 0;
+  hide(startEl);
+  hide(overEl);
+  hide(pauseEl);
+  render(ctx, g);
+  running = true;
   requestAnimationFrame(loop);
 }
 
-reset();
-requestAnimationFrame(loop);
+function togglePause() {
+  if (!running || g.over) return;
+  paused = !paused;
+  pauseEl.classList.toggle("hidden", !paused);
+}
+
+function loop(ts) {
+  if (!running) return;
+  requestAnimationFrame(loop);
+  if (paused || g.over) return;
+  if (ts - lastTime >= g.tickMs) {
+    lastTime = ts;
+    step(g);
+    if (g.over) {
+      gameOver();
+      return;
+    }
+    render(ctx, g);
+  }
+}
+
+startBtn.addEventListener("click", startGame);
+restartBtn.addEventListener("click", startGame);
+
+document.addEventListener("keydown", (e) => {
+  if (e.code === "Space") {
+    e.preventDefault();
+    togglePause();
+    return;
+  }
+  if (!running || paused || g.over) return;
+  const dirs = {
+    ArrowUp: "up",
+    ArrowDown: "down",
+    ArrowLeft: "left",
+    ArrowRight: "right",
+    KeyW: "up",
+    KeyS: "down",
+    KeyA: "left",
+    KeyD: "right",
+  };
+  const dir = dirs[e.code];
+  if (dir) {
+    e.preventDefault();
+    setDir(g, dir);
+  }
+});
