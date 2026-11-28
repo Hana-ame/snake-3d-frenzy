@@ -1,109 +1,159 @@
 import { createGame, placeBox, step, setDir } from "./engine.js";
 import { render } from "./render.js";
+import { initAudio, playEat, playFrenzy, playOver } from "./audio.js";
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
 
 const startEl = document.getElementById("start");
 const pauseEl = document.getElementById("pause");
 const overEl = document.getElementById("over");
 const startBtn = document.getElementById("startBtn");
 const restartBtn = document.getElementById("restartBtn");
-const canvas = document.getElementById("game");
-const ctx = canvas.getContext("2d");
 
-const HS_KEY = "snake-high-score";
+const scoreEl = document.getElementById("score");
+const frenzyEl = document.getElementById("frenzy");
 
-// Initial overlay state: start visible, pause and over hidden
-pauseEl.classList.add("hidden");
-overEl.classList.add("hidden");
+const finalScoreEl = document.getElementById("finalScore");
+const highScoreEl = document.getElementById("highScore");
+
+const HIGH_SCORE_KEY = "snake-high-score";
 
 let g = null;
-let paused = false;
 let running = false;
+let paused = false;
 let lastTime = 0;
+let acc = 0;
+
+function getHighScore() {
+  return Number(localStorage.getItem(HIGH_SCORE_KEY) || 0);
+}
+
+function saveHighScore(score) {
+  const best = getHighScore();
+  if (score > best) {
+    localStorage.setItem(HIGH_SCORE_KEY, String(score));
+    return score;
+  }
+  return best;
+}
 
 function show(el) {
-  el.classList.remove("hidden");
+  if (el) el.classList.remove("hidden");
 }
 
 function hide(el) {
-  el.classList.add("hidden");
+  if (el) el.classList.add("hidden");
 }
 
-function makeGame() {
-  const game = createGame();
-  placeBox(game);
-  return game;
-}
-
-function saveHighScore() {
-  const prev = Number(localStorage.getItem(HS_KEY) || "0");
-  if (g.score > prev) {
-    localStorage.setItem(HS_KEY, String(g.score));
-  }
-}
-
-function gameOver() {
-  saveHighScore();
-  hide(pauseEl);
-  show(overEl);
-  running = false;
+function updateHud() {
+  if (!g) return;
+  scoreEl.textContent = String(g.score);
+  frenzyEl.textContent = g.frenzy ? "ON" : String(g.chain);
 }
 
 function startGame() {
-  g = makeGame();
+  g = createGame();
+  placeBox(g);
+  running = true;
   paused = false;
-  lastTime = 0;
+  lastTime = performance.now();
+  acc = 0;
   hide(startEl);
   hide(overEl);
   hide(pauseEl);
-  render(ctx, g);
-  running = true;
-  requestAnimationFrame(loop);
+  updateHud();
+}
+
+function begin() {
+  initAudio();
+  startGame();
+}
+
+function gameOver() {
+  running = false;
+  paused = false;
+  const best = saveHighScore(g.score);
+  if (finalScoreEl) finalScoreEl.textContent = String(g.score);
+  if (highScoreEl) highScoreEl.textContent = String(best);
+  hide(startEl);
+  hide(pauseEl);
+  show(overEl);
+  playOver();
 }
 
 function togglePause() {
-  if (!running || g.over) return;
+  if (!running || !g || g.over) return;
   paused = !paused;
-  pauseEl.classList.toggle("hidden", !paused);
-}
-
-function loop(ts) {
-  if (!running) return;
-  requestAnimationFrame(loop);
-  if (paused || g.over) return;
-  if (ts - lastTime >= g.tickMs) {
-    lastTime = ts;
-    step(g);
-    if (g.over) {
-      gameOver();
-      return;
-    }
-    render(ctx, g);
+  if (paused) {
+    show(pauseEl);
+  } else {
+    hide(pauseEl);
+    lastTime = performance.now();
+    acc = 0;
   }
 }
 
-startBtn.addEventListener("click", startGame);
-restartBtn.addEventListener("click", startGame);
+const DIRS = {
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  w: { x: 0, y: -1 },
+  s: { x: 0, y: 1 },
+  a: { x: -1, y: 0 },
+  d: { x: 1, y: 0 },
+};
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (!running || !g) return;
+
+  const dt = now - lastTime;
+  lastTime = now;
+
+  if (!paused) {
+    acc += dt;
+    let stepped = false;
+    while (acc >= g.tickMs) {
+      const prevChain = g.chain;
+      const prevFrenzy = g.frenzy;
+
+      step(g, now);
+      acc -= g.tickMs;
+      stepped = true;
+
+      if (g.chain > prevChain) playEat();
+      if (g.frenzy && !prevFrenzy) playFrenzy();
+
+      if (g.over) {
+        gameOver();
+        return;
+      }
+    }
+    if (stepped) updateHud();
+  }
+
+  render(ctx, g);
+}
+
+startBtn.addEventListener("click", begin);
+restartBtn.addEventListener("click", begin);
 
 document.addEventListener("keydown", (e) => {
-  if (e.code === "Space") {
-    e.preventDefault();
-    togglePause();
-    return;
-  }
-  if (!running || paused || g.over) return;
-  const dirs = {
-    ArrowUp: "up",
-    ArrowDown: "down",
-    ArrowLeft: "left",
-    ArrowRight: "right",
-    KeyW: "up",
-    KeyS: "down",
-    KeyA: "left",
-    KeyD: "right",
-  };
-  const dir = dirs[e.code];
+  if (!running || !g || g.over) return;
+
+  const dir = DIRS[e.key] || DIRS[e.key.toLowerCase()];
   if (dir) {
     e.preventDefault();
-    setDir(g, dir);
+    if (!paused) setDir(g, dir);
+    return;
+  }
+
+  if (e.key === " " || e.key.toLowerCase() === "p") {
+    e.preventDefault();
+    togglePause();
   }
 });
+
+requestAnimationFrame(loop);
