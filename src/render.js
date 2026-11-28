@@ -30,10 +30,17 @@ function line(ctx, x1, y1, x2, y2) {
   ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
 }
 
-/* 网格地板：等距菱形 + 外框 */
+/* 网格地板：先填充地板菱形，再画等距网格线 */
 function drawGrid(ctx, ox, oy) {
   ctx.save();
-  ctx.strokeStyle = 'rgba(120,150,255,0.13)';
+  // 地板填充（让棋盘从暗背景中显出来）
+  const corners = [iso(0, 0), iso(GRID, 0), iso(GRID, GRID), iso(0, GRID)];
+  ctx.beginPath();
+  corners.forEach((c, i) => { const X = ox + c.sx, Y = oy + c.sy; i === 0 ? ctx.moveTo(X, Y) : ctx.lineTo(X, Y); });
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(70,100,210,0.85)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(160,190,255,0.45)';
   ctx.lineWidth = 1;
   for (let i = 0; i <= GRID; i++) {
     const a = iso(i, 0), b = iso(i, GRID);
@@ -41,9 +48,8 @@ function drawGrid(ctx, ox, oy) {
     const c = iso(0, i), d = iso(GRID, i);
     line(ctx, ox + c.sx, oy + c.sy, ox + d.sx, oy + d.sy);
   }
-  ctx.strokeStyle = 'rgba(150,180,255,0.35)';
-  ctx.lineWidth = 1.5;
-  const corners = [iso(0, 0), iso(GRID, 0), iso(GRID, GRID), iso(0, GRID)];
+  ctx.strokeStyle = 'rgba(200,220,255,0.80)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
   corners.forEach((c, i) => { const X = ox + c.sx, Y = oy + c.sy; i === 0 ? ctx.moveTo(X, Y) : ctx.lineTo(X, Y); });
   ctx.closePath(); ctx.stroke();
