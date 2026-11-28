@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>愤怒的贪吃蛇吃箱子3D</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header>
+    <h1>愤怒的贪吃蛇吃箱子3D</h1>
+    <div class="hud">
+      <span id="score">0</span>
+      <span id="frenzy">0</span>
+      <span id="best">0</span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="start" class="overlay"><button id="startBtn">开始</button></div>
+    <div id="pause" class="overlay"></div>
+    <div id="over" class="overlay"><button id="restartBtn">再来一局</button></div>
+  </div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
