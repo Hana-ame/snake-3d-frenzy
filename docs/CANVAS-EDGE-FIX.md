@@ -1083,3 +1083,85 @@ main.js：
 
 这两轮的代码成本很低（改几个数字、加个 rng 序列），
 认知成本很高 —— 先怀疑前提，比多试 30 种组合更有效。
+
+## 第十五轮：补 CI + 发现 Pages 部署模式问题（2026-11-30）
+
+本轮从上一轮的残留问题切入：同一条验证命令在不同执行方式下结果不一致。
+顺着这条线查出两个真实缺口，一个修好了，一个需要人工操作。
+
+### 缺口 1：只有 pages.yml，没有 CI 测试（已修）
+
+snake-3d-frenzy 是核心交付物，85 个用例、main.js 已到 100% 行覆盖，
+但改动从来没有自动验证。而前几轮我给 atlas-workshop 和 pi-runner 都补了 CI，
+唯独漏了这个最重要的仓库。
+
+新增 .github/workflows/ci.yml：
+  - Node 18/20/22 三版本矩阵
+  - npm test（裸 node --test，三版本都可行）
+  - src/ 与 test/ 语法检查
+
+为什么必须三版本矩阵 —— 本轮实测出的具体差异：
+
+    node --test <dir>
+      Node 18/20：支持目录参数，递归找 *.test.mjs
+      Node 22  ：不支持，当成模块加载 → MODULE_NOT_FOUND
+
+我在本地用 `node --test test/` 就撞上了这个错误（1 failed），
+但同一个仓库用 `npm test`（裸 node --test）是 85 passed。
+单版本 CI 无法暴露这类差异。
+
+线上验证（GitHub Actions API 查 fdf68ec 的 run）：
+    job test (18.x) → success   Test ✓  Syntax check ✓
+    job test (20.x) → success   Test ✓  Syntax check ✓
+    job test (22.x) → success   Test ✓  Syntax check ✓
+
+同时补 package.json 的 engines: node >= 18.17.0。
+
+### 缺口 2：Pages 把整个仓库公开了（未能通过代码修复）
+
+线上实测 https://hana-ame.github.io/snake-3d-frenzy/ ：
+
+    /src/main.js             → HTTP 200
+    /test/engine.test.mjs    → HTTP 200
+    /docs/CANVAS-EDGE-FIX.md → HTTP 200
+    /package.json            → HTTP 200
+
+实际运行只需要 index.html + css/ + src/（约 80KB），
+而 docs/ 目录有 9.2MB 截图，全部随站点发布。
+
+我重写了 pages.yml，改成先 stage 到 _site/ 再上传。
+push 后 CI 和 Deploy 都显示 success，但线上内容完全没变。
+
+查 GitHub API 发现根因：有两个部署 workflow 同时在跑
+
+    [pages build and deployment]  ← GitHub 内置，path=dynamic/pages/...
+    [Deploy to GitHub Pages]      ← 我写的 pages.yml
+
+内置那个的存在说明仓库 Pages 的 Source 设置是
+「Deploy from a branch」而不是「GitHub Actions」。
+
+分支部署模式无法选择文件子集 —— 它把分支根目录整个公开。
+我的 pages.yml 虽然 artifact 上传成功，但因为 Source 是 branch 模式，
+实际生效的是内置分支部署，所以线上没变。
+
+这不是代码问题，是仓库设置。需要人工在
+GitHub → Settings → Pages → Source 从「Deploy from a branch」
+改为「GitHub Actions」。改完后我的 pages.yml 才会生效。
+
+已把这个状态写成 canvas 上的 review-pages-scope 节点（标 ⚠️ 而非 ✅），
+不假装修好了。
+
+### 一个反复出现的操作教训
+
+本轮 agent 又在第一个长指令上卡死 175 秒（无任何文件产出）。
+中止后改成「先用 python 把三个文件写到 /tmp，agent 只做 cp」，
+6 秒就完成。
+
+规律已经很稳定：
+  - 让 agent 自己 read 文件 + 决策 + 写内容 → 经常卡死
+  - 给 agent 可直接执行的命令块（cat/cp/python 内联脚本）→ 秒完成
+
+另外 commit 时把含 {"node": ">=18.17.0"} 的 message 直接放进 -m 参数，
+被 bash 当成重定向语法，commit 静默失败（HEAD 还是旧值）。
+改用 -F /tmp/msg.txt 从文件读 message 才成功。
+这类「看起来成功其实是失败」的情况必须靠校验 HEAD 才能发现。
