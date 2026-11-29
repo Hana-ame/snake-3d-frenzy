@@ -70,3 +70,36 @@
 说明：曾尝试用 13 条虚线把架构模块卡连到对应的函数级节点，但 arch 区（2 行）
 与 fn 区（6 行）之间任何长连线都必然穿卡（实测 29 处穿卡），故移除。
 函数级区块通过注释标题（① config.js 常量模块 … ⑫ tutorial.js 引导）与上方模块卡对应。
+
+## 可执行组件的端到端验证
+
+两个真正可执行的组件（不是打标控件）已实测通过：
+
+### `tool-elyfn-test`（`type: 'elyfn_runner'`）
+
+```
+POST http://127.0.0.1:8099/game/test  {"content-type":"application/json"}  body={}
+→ {"pass":14,"fail":0,"tests":14}
+```
+
+执行结果已回填到卡片 `defaultVars`：
+```
+fnLastStatus: "pass=14 fail=0"
+fnLastResult: {"pass":14,"fail":0,"tests":14}
+```
+
+### `tool-pi-agent`（`type: 'pi_agent'`）
+
+```
+POST /pi/admin/:room/:node/prompt    → {"ok":true,"status":"running"}
+轮询 /pi/admin/:room/:node/state     → status: idle, outputText: "OK"
+```
+
+baseUrl 校验：`http://127.0.0.1:8099` 对 `/game/test`（两段路径 POST）和 `/pi/admin/*`
+都能正确路由 —— nginx 的 `map $request_method` 规则把 POST 的两段路径转给 elyfn
+upstream，`/pi/*` 也已有独立 location。无需 `Host: fn.localhost`。
+
+### 清理
+
+删除 pi-runner 下 46 个测试残留 workspace（`impl-*` / `fix-*` / `debug-*` / `agent-*`）。
+游戏仓库 `/mnt/e/snake-game/repo` 不受影响，`npm test` 仍 14/14。
