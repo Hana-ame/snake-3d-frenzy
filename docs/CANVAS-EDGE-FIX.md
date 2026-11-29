@@ -872,3 +872,67 @@ main.js：
   或被护盾挡一次伤害
 
 这两处需要更精细的事件编排，本轮未继续。
+
+## 第十二轮：frenzy 分支覆盖 + 一处如实标注未覆盖（2026-11-30）
+
+继续攻 main.js 剩余分支。沿用上一轮的教训：先用独立脚本实测路径，再写测试。
+本轮一成一败，两个都记录。
+
+### 成功：frenzy 分支（L107-110）
+
+实测路径很清晰。seed=0.5 时箱子落在第 8 列 (8,0)(8,1)(8,2)，
+蛇头 (8,8) 朝右，改成向上后：
+
+    第 6 步 吃 (8,2)  chain=1  events=[eat]
+    第 7 步 吃 (8,1)  chain=2  events=[eat,eat]
+    第 8 步 吃 (8,0)            events=[eat,eat,eat,frenzy]
+                                chain 归零，进入 frenzy 5000ms
+
+frenzy 触发后 updateHud 会让 hud-frenzy 显示（frenzyActive 判定），
+测试可断言这个。
+
+### 失败：powerup / shield-hit 分支（L117-126）
+
+逻辑上可达 —— 用构造 state 直接调 step 能产生 powerup:SPEED 与
+shield-hit 事件。但在 main.js 的集成测试里无法稳定触发，三个原因：
+
+1. 道具生成依赖 state.rng()。engine.js L109 是
+
+       rng: cfg.rng ?? Math.random
+
+   在 createGame 时就把当时的 Math.random 引用捕获进 state 了。
+   事后改 globalThis.Math.random 对已有 state 无效
+   （实测 g.rng === 固定函数 为 true，恢复 Math.random 后 g.rng() 仍返回固定值）。
+
+2. POWERUP_SPAWN_CHANCE=0.06，每 tick 才判一次。
+   要稳定生成就必须让 rng 全程固定，并且等足够多 tick。
+
+3. 实测 4 个种子（0.01 / 0.005 / 0.02 / 0.001）× 4 个方向 × 两步换向
+   = 32 种组合，全部没能在 300 帧内吃到道具。
+
+结论：需要能直接注入 state 的测试接口，而 main.js 不导出任何东西。
+不写「假装通过」的测试，改为在测试文件里写清楚未覆盖原因和实测数据。
+
+### 一个容易被忽略的坑
+
+endGame 里有 setTimeout(700) 才 show(overlay-over)。
+如果测试用同步 for 循环狂推 rAF 帧，事件循环被堵住，setTimeout 永远不触发，
+于是「撞墙死了但面板不显示」，误判成逻辑问题。
+
+正确做法：用 over-score 的立即写入作为死亡信号（endGame 里
+overScore.textContent 是同步设置的），而不是等 overlay 显示。
+
+### 结果
+
+main.js：
+  行 95.83% → 97.02%
+  分支 94.03% → 95.59%
+  函数 100%（保持）
+
+全量：
+  测试 81 → 82（全部通过）
+  行 98.85% → 99.15%
+  分支 93.11% → 93.10%（持平）
+  函数 89.75% → 90.32%
+
+main.js 现仅剩 L117-126 一处未覆盖，已在测试文件里注明原因。
