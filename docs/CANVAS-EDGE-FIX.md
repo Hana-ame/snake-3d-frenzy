@@ -380,3 +380,71 @@ getTickMs / startGame / updateHud / loop / showTutorial / checkTutorial
 fn 区若要进一步降交叉，需要重排节点网格（把高连接度节点
 如 fn-step / fn-render / fn-loop 移到网格边缘或中央交通位置）。
 这是布局重构，不是路径调参，需单独一轮。
+
+## 第五轮：设计文档与源码一致性（2026-11-30）
+
+前四轮都在优化「图形几何」。本轮转向架构图的根本价值：canvas 上写的设计是否与真实源码一致。逐节点把 canvas 声明的 API 与源码导出符号做机器比对。
+
+### 查到 4 类 5 处失真
+
+| 节点 | canvas 原文 | 真实源码 | 类型 |
+|---|---|---|---|
+| arch-engine | createGame/step/placeBox/setDir | 另有 isCollision | 漏项 |
+| arch-render | render(canvas,ctx,g,anim) | createRenderer(canvas,CONFIG) → {draw,...} | 签名错 |
+| arch-audio | → {play, mute, toggle} | → {play, toggle, muted} | 命名错 |
+| arch-screenfx | → {trigger, update, apply} | → {trigger, update, timeScale} | 含已删代码 |
+| arch-config | 7 个常量 | 实际 20+ 项配置 | 严重漏项 |
+
+其中 arch-screenfx 的 apply 是在此前修复中删除的死代码，canvas 却没同步 —— 说明「文档节点」也需要跟着代码改动一起维护。
+
+arch-render 的签名错误最严重：图上写的是 render(...)，而实际调用是 renderer.draw(renderState, animMs)，且 API 还漏了 setParticles/setFx。
+
+### arch-config 补齐
+
+原节点只有 GRID/TILE/BASE_TICK/MIN_TICK/FRENZY 三项，真实 config.js 含：
+
+    FRENZY: CHAIN/WINDOW/DURATION/MULTIPLIER
+    ISO: X/Y · SNAKE_START_LENGTH
+    SCORE: PER_BOX/CHAIN_BONUS
+    POWERUP: SPAWN_CHANCE/MAX/LIFETIME/4 种道具参数
+    DIFFICULTY: MAX_LEVEL/SCORE_PER_LEVEL/TICK_STEP
+    STORAGE_KEYS
+
+### arch-test 修正
+
+原写「test/engine.test.mjs 8 用例」，实际是 test/ 目录下 35 用例 / 8 模块：
+engine 10 · difficulty 5 · particle 4 · screenfx 4 · tutorial 4 · audio 3 · stats 3 · powerup 2
+
+### flow-render 修正
+
+原写 render(canvas,ctx,g,anim)，实际：
+先 renderer.setFx(震动/闪白/timeScale)，再 renderer.draw(renderState, animMs)；
+粒子由 renderer 委托 particles.draw(ctx)，在 shake 变换内绘制。
+
+### 自动校验脚本
+
+不靠肉眼。对 12 个 arch 节点逐个：
+1. 读对应源文件，抓 export 的符号列表
+2. 从 canvas body 里抓声明的标识符（xxx( 形式与 {a,b,c} 形式）
+3. 求差集 —— canvas 提到但源码里找不到的就是失真
+
+结果：12 个 arch 节点全部通过，canvas 声明的 API 与源码导出完全一致。
+
+### 本轮结论与反思
+
+架构图的几何再漂亮，如果图上写的函数名/签名/参数与代码不符，它给出的就是错误信息。前四轮一直在修「线怎么画」，这一轮才发现「线上写的字」没跟代码同步 —— 尤其是 screenfx.apply 这种自己删掉的死代码还留在图上。
+
+约定：改代码 → 同步改对应 canvas arch/fn 节点，与 review 节点回填并行。
+
+### 一并记录：fn 区网格重排实验失败
+
+本轮原计划重排 fn 区网格（39 节点）以降低边交叉，做了两次实验都失败：
+
+1. 按模块分列 + 调用深度自上而下，6 列 × 7 行规整网格，fn 边直连：
+   穿卡 34 条、交叉 137 处（当前 0 / 57）—— 更差。
+2. 按度数中心性（step 11、render 8、iso 6 等枢纽放中央），同样直连：
+   穿卡 34 条、交叉 206 处 —— 更差。
+
+原因：当前布局虽不规则（10 列 × 15 行、大量空位），但正是这些错位让
+绕行控制点有空间。改成规整密排后，边只能直连，必然穿卡；再加绕行
+则交叉反弹。结论：fn 区重排是**收益为负**的方向，不做。
