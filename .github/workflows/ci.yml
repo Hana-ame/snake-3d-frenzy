@@ -78,3 +78,38 @@ jobs:
           curl -sf http://127.0.0.1:8080/index.html > /dev/null
       - name: Browser smoke test
         run: node scripts/browser-smoke.mjs http://127.0.0.1:8080/index.html
+
+  browser-play-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      # 比 browser-smoke 更进一步：真的点击、真的等 rAF、真的读 canvas 像素。
+      # browser-smoke 只验证「加载时 JS 没报错」，这个验证「点下去能玩」。
+      # 能发现 mock 测试和 dump-dom 都看不到的问题：DPR 缩放、rAF 循环、
+      # canvas 真被绘制、点击后状态机切换、蛇真的在动。
+      - name: Install Chromium
+        run: npx --yes playwright@1.49.0 install --with-deps chromium
+      - name: Start static server
+        run: |
+          python3 -m http.server 8080 &
+          sleep 2
+          curl -sf http://127.0.0.1:8080/index.html > /dev/null
+      - name: Start Chromium with CDP
+        run: |
+          CHROME=$(find "$HOME/.cache/ms-playwright" -name chrome -type f -path '*chrome-linux*' | head -1)
+          echo "Chromium: $CHROME"
+          "$CHROME" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
+            --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile about:blank > /tmp/chrome.log 2>&1 &
+          # 等 CDP 端点就绪
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9222/json/version > /dev/null; then
+              echo "CDP 就绪"; break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:9222/json/version > /dev/null
+      - name: Browser play smoke test
+        run: node scripts/browser-play-smoke.mjs http://127.0.0.1:9222 http://127.0.0.1:8080/index.html
