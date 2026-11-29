@@ -22,6 +22,7 @@ import { createParticles } from './particle.js';
 import { createScreenFx } from './screenfx.js';
 import { createPowerups } from './powerup.js';
 import { createStats } from './stats.js';
+import { shouldShowTutorial, markTutorialSeen, showTutorial, hideTutorial } from './tutorial.js';
 
 /* ---------------- DOM 引用（id 与 index.html 严格一致） ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -307,11 +308,12 @@ $('btn-again').addEventListener('click', () => {
 $('btn-tutorial').addEventListener('click', () => {
   audio.play('ui');
   hide(overlayStart);
-  show(overlayTutorial);
+  showTutorial();
 });
 $('btn-tutorial-close').addEventListener('click', () => {
   audio.play('ui');
-  hide(overlayTutorial);
+  hideTutorial();
+  markTutorialSeen();
   show(overlayStart);
 });
 
@@ -327,6 +329,5 @@ raf = requestAnimationFrame(loop);
 
 /* 首次进入自动展示操作说明（设计模块 ⑫ tutorial.js） */
 if (shouldShowTutorial()) {
-  hide(overlayStart);
-  show(overlayTutorial);
+  showTutorial();
 }
