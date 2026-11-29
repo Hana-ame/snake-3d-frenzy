@@ -1165,3 +1165,80 @@ GitHub → Settings → Pages → Source 从「Deploy from a branch」
 被 bash 当成重定向语法，commit 静默失败（HEAD 还是旧值）。
 改用 -F /tmp/msg.txt 从文件读 message 才成功。
 这类「看起来成功其实是失败」的情况必须靠校验 HEAD 才能发现。
+
+## 第十六轮：真实浏览器冒烟测试 + 覆盖率门禁（2026-11-30）
+
+上一轮补的 CI 只做 npm test 和语法检查。本轮补上它测不到的两件事，
+两件都上了线上验证。
+
+### 缺口：85 个测试全基于 mock，证明不了浏览器能跑
+
+node:test 的用例都用 DOM/Canvas mock —— 能证明逻辑正确，
+但证明不了「浏览器加载 ES module 链 → 执行 main.js → 渲染首帧」。
+import 路径写错、模块循环依赖、顶层抛错，mock 测试全都发现不了。
+
+做法：headless Chromium 加载页面，dump DOM 后断言。
+
+### 我第一版判据是错的
+
+    ✗ 错误：看 hud-score 的文本内容
+      index.html 里本来就写着 0，JS 跑没跑都是 0，无法区分。
+      我当时认为「DOM 里有 0」= JS 执行了，这是错的。
+
+    ✓ 正确：看 JS 会不会改变某个初始状态
+      HTTP 源文件：  <div id="overlay-tutorial" class="overlay" hidden>
+      main.js L334： if (shouldShowTutorial()) showTutorial()
+                     → el.hidden = false，DOM 里 hidden 属性消失
+      所以「hidden 消失」精确对应「main.js 跑到了 334-336 行」。
+
+### 反向验证救了这个测试
+
+写完正向测试 5/5 通过。但按惯例做反向验证：故意给 main.js 注入
+语法错误（const x = {{ broken }}），确认脚本会 FAIL。
+
+第一次做反向验证 —— 仍显示 5/5 通过。
+
+排查后发现是正则问题：浏览器序列化后 `hidden` 写成 `hidden=""`，
+而我写的是 /\shidden[\s>]/ —— `hidden=` 后面是引号，不在字符类里，
+所以永远匹配不到，判定恒为「hidden 已移除」。
+
+改成 /\shidden(?:\s*=|\s|>)/ 后反向验证立刻生效：
+  正常代码   → 5/5 通过，退出码 0
+  注入语法错 → 1/5 失败，退出码 1
+
+如果没有做这一步反向验证，这个测试会一直是「假绿」，
+而且在 CI 里看起来一切正常。
+
+### 覆盖率门禁
+
+之前 CI 不看覆盖率，分支从 93% 掉到 80% 也没人知道。
+新增 coverage job，阈值按实测留余量：
+
+    行   ≥ 98.0（实测 99.65）
+    分支 ≥ 91.0（实测 93.62）
+    函数 ≥ 85.0（实测 87.47）
+
+写的时候 awk 判断方向搞反了：
+`awk -v v="$LINE" 'BEGIN{exit !(v < 98.0)}'` —— 达标时 v<98 为假，
+!假 = 真，exit 1，于是「达标反而报错」。
+本地验证立刻发现（三行全标 ✗ 但数字都是 99+），提交前修正为 >=。
+
+### 线上验证
+
+commit 2a3eca8 的 CI run 46306118694，5 个 job 全部 success：
+
+    test (18.x)     → Test ✓  Syntax check ✓
+    test (20.x)     → Test ✓  Syntax check ✓
+    test (22.x)     → Test ✓  Syntax check ✓
+    coverage        → Coverage gate ✓
+    browser-smoke   → Install Chromium ✓  Locate Chromium ✓
+                      Start static server ✓  Browser smoke test ✓
+
+browser-smoke 在干净的 Actions 环境里真跑通了，不是只在本机能用。
+
+### 本轮教训
+
+测试本身也要被验证。正向通过只说明「没报错」，不说明「能报错」。
+一个永远返回 true 的断言，写法和真测试一模一样。
+反向验证（故意破坏、确认能捕获）是区分两者的唯一办法 ——
+这一轮就是靠它发现了一个假绿测试。
