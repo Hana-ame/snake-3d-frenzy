@@ -35,6 +35,13 @@ function makeCtx() {
 
 let SHARED = null;
 
+// 时间游标：main.js 的 lastAnim 是模块级变量，只会单调递增。
+// 若每个测试都用 performance.now() 重新起算，后跑的测试起点会小于
+// 前面测试已推进到的 lastAnim → dt = Math.min(50, 负数) 为负 →
+// acc 越减越小 → 主循环永不推进（实测 duration_ms 只有 1.6ms）。
+// 所以必须用一个共享游标，每个测试都从上次的位置继续往前加。
+let CLOCK = 0;
+
 async function loadMain() {
   if (SHARED) return SHARED;
   const listeners = {};
@@ -78,6 +85,7 @@ async function loadMain() {
 
   await import('../src/main.js');
 
+  CLOCK = performance.now();
   SHARED = { listeners, els, restore: () => {} };
   return SHARED;
 }
@@ -86,6 +94,11 @@ async function loadMain() {
 async function freshGame(seed) {
   const ctx = await loadMain();
   ctx.els['overlay-over'].hidden = true;
+  // 清掉前一个测试可能写入的结束面板残留（否则 test6 会把陈旧 over-score
+  // 当作“已死亡”，第一帧就 died=true 并 break，永远吃不到道具）。
+  ctx.els['over-score'].textContent = '';
+  ctx.els['over-best'].textContent = '';
+  ctx.els['over-stats'].innerHTML = '';
   const orig = Math.random;
   if (seed !== undefined) Math.random = () => seed;
   ctx.listeners['btn-again'].click();
@@ -157,13 +170,14 @@ test('main：撞墙致死后 endGame 写入完整结束面板', async () => {
   listeners['btn-again'].click();
   listeners.__window({ code: 'ArrowRight', preventDefault: () => {} });
 
-  let now = performance.now();
+  let now = CLOCK;
   let died = false;
   for (let f = 0; f < 2000; f++) {
     now += 16;
     listeners.__raf(now);
     if (String(els['over-score'].textContent) !== '') { died = true; break; }
   }
+  CLOCK = now;
   assert.ok(died, '向右一直走应撞右墙致死并写入 over-score');
 
   // endGame 用 setTimeout(700) 才显示结束面板；再推进 1 秒真实时间让它触发
@@ -204,7 +218,7 @@ test('main：连吃三箱触发 frenzy 分支（screenfx flash + 粒子）', asy
   // 固定 0.5 时箱子在第 8 列 (8,0)(8,1)(8,2)，蛇头 (8,8) 朝右
   listeners.__window({ code: 'ArrowUp', preventDefault: () => {} });
 
-  let now = performance.now();
+  let now = CLOCK;
   let reachedChain2 = false;
   let died = false;
   // tickMs=420、dt 上限 50 → 每 tick 8.4 帧，吃 3 箱约需 250 帧
@@ -222,16 +236,39 @@ test('main：连吃三箱触发 frenzy 分支（screenfx flash + 粒子）', asy
   assert.equal(els['hud-frenzy'].hidden, false, 'frenzy 期间 HUD 狂暴条应显示');
 });
 
-// ─────────────────────────────────────────────────────────────
-// 未覆盖：dispatchEvents 的 powerup / shield-hit 分支（main.js L117-126）
-//
-// 已实测确认这两条分支在逻辑上可达（用构造 state 直接调 step 可产生
-// powerup:SPEED 与 shield-hit 事件），但在 main.js 的集成测试里无法稳定触发：
-//   - 道具生成依赖 state.rng()，而 engine.js L109 的 `rng: cfg.rng ?? Math.random`
-//     在 createGame 时就把 Math.random 的引用捕获进 state，事后改 Math.random 无效
-//   - POWERUP_SPAWN_CHANCE=0.06，每 tick 才判一次，需先把 rng 固定住再等足够 tick
-//   - 用具名种子（0.01/0.005/0.02/0.001）× 4 方向 × 两步换向 = 32 种组合
-//     实测全部没能在 300 帧内吃到道具
-// 结论：需要能直接注入 state 的测试接口才能稳定覆盖，当前 main.js 不导出任何东西。
-// 不写「假装通过」的测试。
-// ─────────────────────────────────────────────────────────────
+test('main：吃到道具触发 powerup 分支（音效 + 粒子）', async () => {
+  const { listeners, els } = await freshGame(0.01);
+  // seed=0.01：箱子在 x=0 列 (0,2)(0,3)(0,4)，道具在 (0,5)(0,6)。
+  // 蛇头 (8,8) 朝右。路径：向上 2 tick 到 y=6 行（该行无箱子，避开 (0,4)），
+  // 再向左 8 tick 到 x=0，吃到 (0,6) 的道具（POWERUP_SCORE=15）。
+  // tickMs=420，每帧 dt=16 → 每 tick 26.25 帧。
+  //
+  // CLOCK 是共享时间游标，但前一个测试可能已把 main.js 的 lastAnim 推到
+  // CLOCK 之后；若 now 从 CLOCK 起步，首帧 dt=now-lastAnim 会为负 → acc 被拖成
+  // 巨大负数 → 主循环停滞。所以给一个足够大的偏移，让首帧 dt 被钳到 50（正），
+  // 之后每帧 dt=16 正常推进。
+  // 注意：首帧 dt=50（多算 34ms），因此向上 60 帧累计 acc≈50+59*16=994，
+  // 恰为 2 tick（840~1260 区间），蛇头停在 (8,6)，不会多走到有箱子的 y=4 行。
+
+  let now = CLOCK + 1e6;
+
+  // 向上 2 tick（60 帧，精确落在 2 tick 区间）
+  listeners.__window({ code: 'ArrowUp', preventDefault: () => {} });
+  for (let f = 0; f < 60; f++) { now += 16; listeners.__raf(now); }
+
+  // 向左 8 tick（给足 400 帧），沿 y=6 行吃到 (0,6) 的道具，分数 +15
+  listeners.__window({ code: 'ArrowLeft', preventDefault: () => {} });
+  let gotPowerup = false;
+  let died = false;
+  for (let f = 0; f < 400; f++) {
+    now += 16;
+    listeners.__raf(now);
+    if (Number(els['hud-score'].textContent) >= 15) { gotPowerup = true; break; }
+    if (String(els['over-score'].textContent) !== '') { died = true; break; }
+  }
+  CLOCK = now;
+
+  assert.ok(gotPowerup, '走到 (0,5) 应吃到道具，分数 +15（POWERUP_SCORE）');
+  assert.ok(!died, '吃道具过程中不应死亡');
+  assert.equal(Number(els['hud-score'].textContent), 15, '吃单个道具应恰好 +15 分');
+});
