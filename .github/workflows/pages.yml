@@ -29,10 +29,54 @@ jobs:
       # docs/(9.2M 截图)、package.json、.github/ 全当静态站点公开。
       - name: Stage publish files
         run: |
+          set -euo pipefail
+          rm -rf _site
           mkdir -p _site
           cp index.html _site/
           cp -r css src _site/
           du -sh _site
+
+      # 防回退守卫：本项目曾因仓库 Pages 的 build_type 是 legacy，把整个
+      # 仓库根目录（test/ 88K、docs/ 9.2M 截图、package.json、scripts/）
+      # 当静态站点公开。现在改由本 workflow 发布，但必须确保 _site/ 里
+      # 真的只有游戏运行所需文件 —— 否则一次 cp 写错就会重新泄露。
+      - name: Verify publish scope has no repo internals
+        run: |
+          set -euo pipefail
+          fail=0
+
+          # 游戏必需的入口与资源
+          for f in index.html src/config.js src/engine.js src/main.js src/render.js css/style.css; do
+            if [ ! -f "_site/$f" ]; then
+              echo "::error::missing required asset: $f"
+              fail=1
+            fi
+          done
+
+          # 绝不能出现在发布产物里的目录/文件
+          for bad in test tests docs scripts .github package.json package-lock.json \
+                     node_modules .env .env.example README.md Makefile; do
+            if [ -e "_site/$bad" ]; then
+              echo "::error::repo internal leaked into publish artifact: $bad"
+              fail=1
+            fi
+          done
+
+          # 顶层白名单：只允许 index.html / css / src
+          unexpected=$(find _site -mindepth 1 -maxdepth 1 \
+            ! -name index.html ! -name css ! -name src)
+          if [ -n "$unexpected" ]; then
+            echo "::error::unexpected top-level entries in _site:"
+            echo "$unexpected"
+            fail=1
+          fi
+
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::publish scope verification failed — refusing to deploy"
+            find _site -maxdepth 2 | head -50
+            exit 1
+          fi
+          echo "✓ publish scope verified: $(find _site -type f | wc -l) files, no repo internals"
       - name: Upload static site
         uses: actions/upload-pages-artifact@v3
         with:
