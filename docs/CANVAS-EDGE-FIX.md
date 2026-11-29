@@ -1242,3 +1242,89 @@ browser-smoke 在干净的 Actions 环境里真跑通了，不是只在本机能
 一个永远返回 true 的断言，写法和真测试一模一样。
 反向验证（故意破坏、确认能捕获）是区分两者的唯一办法 ——
 这一轮就是靠它发现了一个假绿测试。
+
+## 第十七轮：CDP 驱动的「可玩性」验证（2026-11-30）
+
+上一轮的 browser-smoke 只用 dump-dom 验证「加载时 JS 执行链没断」。
+本轮补上更关键的一件事：点下去能不能真的玩。
+
+### 为什么 dump-dom 不够
+
+以下行为只有「真实浏览器 + 真的执行 JS」才能验证，mock 测试和 dump-dom
+都覆盖不到：
+
+    - devicePixelRatio 缩放（实测 canvas 780x437，HTML 里写的是 800x600）
+    - requestAnimationFrame 真实循环
+    - canvas 真的被绘制（像素非全透明）
+    - 点击按钮 → 状态机真的切换
+    - 蛇真的在动（画面 hash 变化）
+
+main.js 不导出任何内部状态（`window.game` 只是 id 自动映射的 canvas 元素，
+不是状态钩子），所以只能通过「HUD 文本 + overlay.hidden + canvas 像素」
+来观测，这三者都要求在页面内执行 JS —— 即 CDP。
+
+### scripts/browser-play-smoke.mjs
+
+8 项断言，全部基于上面三种可观测信号：
+
+    页面有开始按钮
+    canvas 按 devicePixelRatio 缩放
+    canvas 有实际绘制内容（像素非透明率 > 50%）
+    点击开始前进度界面可见
+    点击开始后进入游戏（overlay 隐藏 + HUD 显示）
+    画面持续变化（rAF 运行 + 蛇在动，两次像素 hash 不同）
+    键盘输入后 HUD 仍是合法数字
+    持续运行后 canvas 与 HUD 仍正常
+
+### 反向验证两轮 —— 两次都靠它才发现测试是假的
+
+第一轮：破坏 main.js 后测试仍 8/8 通过。
+
+    原因：Page.navigate 到同一 URL 命中浏览器缓存，服务端文件改了也不重拉，
+          测试一直对着旧页面断言。
+    修正：Network.setCacheDisabled + URL 加时间戳。
+    结果：破坏 main.js → 3/8 失败
+          （canvas 像素全 0、点击后 overlay 不消失、画面 hash 两次都是 0）
+
+这一轮的价值特别大 —— 如果没做反向验证，这个测试会永远是绿的，
+而且在 CI 里看起来完美。
+
+第二轮：只破坏 renderer.draw（函数体改成 return）→ 2/8 失败
+
+    失败的恰好是「canvas 有实际绘制内容」和「画面持续变化」两项，
+    而「点击后进入游戏」仍然通过。
+    说明测试能精确区分「渲染挂了」和「交互挂了」，不是笼统报错。
+
+恢复源码后均回到 8/8 通过。
+
+### 一个额外的判据
+
+canvas 尺寸本身就携带信息：
+
+    正常：780x437   ← DPR 缩放生效，说明 renderer.resize() 跑了
+    报错：800x600   ← 裸 HTML 尺寸，说明 JS 根本没跑
+
+这比任何显式断言都直白。
+
+### 线上验证
+
+commit afb711e 的 CI run 46307420148，6 个 job 全部 success：
+
+    test (18.x) / test (20.x) / test (22.x)   Test ✓  Syntax check ✓
+    coverage                                  Coverage gate ✓
+    browser-smoke                             ✓
+    browser-play-smoke                        Install Chromium ✓
+                                              Start static server ✓
+                                              Start Chromium with CDP ✓
+                                              Browser play smoke test ✓
+
+browser-play-smoke 在干净的 Actions 环境里真跑通了，不是只在本机能用。
+
+### 本轮教训的延续
+
+第十六轮我写了「测试本身也要被验证」，本轮又验证了两遍 ——
+而且第一次又失败了（缓存问题）。
+
+具体到 CDP 这类测试，反向验证要更严格：
+不只是「破坏代码看它红不红」，还要确认「它看的是新代码」。
+缓存、Service Worker、CDP 会话复用都会让断言指向旧页面。
