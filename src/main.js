@@ -298,11 +298,9 @@ canvas.addEventListener('touchend', () => {
 
 /* ---------------- 按钮绑定 ---------------- */
 $('btn-start').addEventListener('click', () => {
-  audio.play('ui');
   startGame();
 });
 $('btn-again').addEventListener('click', () => {
-  audio.play('ui');
   startGame();
 });
 $('btn-tutorial').addEventListener('click', () => {
@@ -315,6 +313,12 @@ $('btn-tutorial-close').addEventListener('click', () => {
   hideTutorial();
   markTutorialSeen();
   show(overlayStart);
+});
+
+/* 静音开关（HUD 右上角） */
+$('hud-mute').addEventListener('click', () => {
+  const m = audio.toggle();
+  $('hud-mute').textContent = m ? '🔇' : '🔊';
 });
 
 /* ---------------- 启动（开始界面背后展示棋盘） ---------------- */

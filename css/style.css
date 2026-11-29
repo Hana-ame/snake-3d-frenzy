@@ -105,6 +105,32 @@ body {
   animation: hud-pulse 0.3s ease-out;
 }
 
+/* 静音按钮：HUD 右上角（HUD 本体 pointer-events:none，按钮需可点） */
+.hud-mute {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  pointer-events: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.65;
+  backdrop-filter: blur(4px);
+  transition: opacity 0.12s ease, transform 0.08s ease;
+}
+
+.hud-mute:hover {
+  opacity: 1;
+}
+
+.hud-mute:active {
+  transform: scale(0.94);
+}
+
 /* FRENZY 倒计时条 */
 .hud-frenzy {
   margin-top: 10px;
