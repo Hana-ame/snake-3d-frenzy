@@ -111,8 +111,7 @@ function dispatchEvents(s) {
     } else if (ev === 'over') {
       const p = cellToScreen(head);
       audio.play('death');
-      screenfx.trigger('slowmo');
-      screenfx.trigger('shake');
+      screenfx.trigger('death');
       particles.spawn(p.x, p.y, 'dust');
     } else if (ev === 'powerup:BOMB' || ev === 'powerup:SPEED' || ev === 'powerup:SHIELD' || ev === 'powerup:ICE') {
       const p = cellToScreen(head);
@@ -229,6 +228,7 @@ function loop(now) {
     shake: screenfx.shake,
     flash: screenfx.flash,
     flashColor: screenfx.color,
+    timeScale: ts,
   });
 
   renderer.draw(renderState, animMs);

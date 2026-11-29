@@ -9,7 +9,7 @@
  *     resize(),                 // 响应视口/DPR
  *     setState(s),              // 更新当前 state（draw 默认取此）
  *     setParticles(arr),        // 粒子挂载点
- *     setFx(obj),               // 屏幕特效挂载点 {shake, flash, flashColor}
+ *     setFx(obj),               // 屏幕特效挂载点 {shake, flash, flashColor, timeScale}
  *     getState(),
  *     canvas,
  *   }
@@ -41,7 +41,7 @@ export function createRenderer(canvas, cfg = CONFIG, stateArg = null) {
   /** 粒子挂载点（数组，由外部粒子模块提供 {x,y,life,color,size}） */
   let particles = [];
   /** 屏幕特效挂载点 */
-  let fx = { shake: 0, flash: 0, flashColor: '#ffffff' };
+  let fx = { shake: 0, flash: 0, flashColor: '#ffffff', timeScale: 1 };
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
@@ -202,7 +202,7 @@ export function createRenderer(canvas, cfg = CONFIG, stateArg = null) {
     ctx.globalAlpha = 1;
   }
 
-  /* ---------------- 屏幕特效挂载点（FRENZY 泛红 / 闪白） ---------------- */
+  /* ---------------- 屏幕特效挂载点（FRENZY 泛红 / 闪白 / 慢动作暗角） ---------------- */
   function drawFx(g) {
     if (g && g.frenzyUntil > g.now) {
       const grad = ctx.createRadialGradient(
@@ -212,6 +212,11 @@ export function createRenderer(canvas, cfg = CONFIG, stateArg = null) {
       grad.addColorStop(0, 'rgba(239,68,68,0)');
       grad.addColorStop(1, 'rgba(239,68,68,0.35)');
       ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // 慢动作视觉提示：淡青色暗角
+    if (fx.timeScale < 1) {
+      ctx.fillStyle = 'rgba(34,211,238,0.12)';
       ctx.fillRect(0, 0, W, H);
     }
     if (fx.flash > 0) {

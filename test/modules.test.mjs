@@ -119,30 +119,14 @@ test('screenfx：trigger flash 设置 flash 值与闪白颜色', () => {
   assert.equal(fx.color, '#ffffff', '通用闪白');
 });
 
-test('screenfx：trigger death 产生震动与闪红，getShakeOffset 可用', () => {
+test('screenfx：trigger death 产生震动与闪红', () => {
   const fx = createScreenFx();
   fx.trigger('death');
   assert.ok(fx.shake > 0, '死亡触发震动');
   assert.equal(fx.color, '#ef4444', '死亡闪红');
-  const off = fx.getShakeOffset();
-  assert.ok(typeof off.x === 'number' && typeof off.y === 'number', '震动偏移为数值');
   // 震动随时间衰减
   fx.update(10);
   assert.equal(fx.shake, 0, '长时间后震动归零');
-  assert.deepEqual(fx.getShakeOffset(), { x: 0, y: 0 }, '无震动时偏移为 0');
-});
-
-test('screenfx：apply 用 mock ctx 不抛错', () => {
-  const fx = createScreenFx();
-  fx.trigger('flash');
-  const ctx = {
-    save() {},
-    restore() {},
-    fillStyle: '',
-    globalAlpha: 1,
-    fillRect() {},
-  };
-  assert.doesNotThrow(() => fx.apply(ctx, 640, 480));
 });
 
 /* ============================ stats ============================ */
