@@ -130,7 +130,7 @@ function dispatchEvents(s) {
 }
 
 /* ---------------- HUD ---------------- */
-function updateHud() {
+function updateHud(nowMs = state.now) {
   hudScore.textContent = String(state.score);
   hudBest.textContent = String(stats.best);
   hudChain.textContent = String(state.chain);
@@ -144,10 +144,10 @@ function updateHud() {
     lastChain = state.chain;
   }
 
-  const frenzyActive = state.frenzyUntil > state.now;
+  const frenzyActive = state.frenzyUntil > nowMs;
   hudFrenzy.hidden = !frenzyActive;
   if (frenzyActive) {
-    const remain = Math.max(0, state.frenzyUntil - state.now);
+    const remain = Math.max(0, state.frenzyUntil - nowMs);
     const frac = Math.min(1, remain / CONFIG.FRENZY.DURATION);
     hudFrenzyBar.style.transform = `scaleX(${frac})`;
   }
@@ -234,7 +234,7 @@ function loop(now) {
   renderer.draw(renderState, animMs);
   particles.update((dt * ts) / 1000); // 粒子也随 slowmo 缩放
   particles.draw(ctx);
-  if (phase === 'playing') updateHud();
+  if (phase === 'playing') updateHud(gameNow + acc);
 }
 
 /* ---------------- 键盘（方向键 + WASD，P/Space 暂停） ---------------- */
