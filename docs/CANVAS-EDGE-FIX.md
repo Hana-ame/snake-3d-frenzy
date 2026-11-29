@@ -103,3 +103,51 @@ upstream，`/pi/*` 也已有独立 location。无需 `Host: fn.localhost`。
 
 删除 pi-runner 下 46 个测试残留 workspace（`impl-*` / `fix-*` / `debug-*` / `agent-*`）。
 游戏仓库 `/mnt/e/snake-game/repo` 不受影响，`npm test` 仍 14/14。
+
+## 设计图与代码一致性核对（第 9 轮）
+
+按「canvas 是设计蓝图」逐项核对，发现并修复两个真实缺陷：
+
+### 缺陷 1：tutorial.js 未被 import（第 8 轮已修）
+
+`main.js` 调用 `shouldShowTutorial()` 但未 import，浏览器报
+`Uncaught ReferenceError`，首次加载模块执行中断，新手引导完全失效。
+
+### 缺陷 2：道具双重生成（第 9 轮修复）
+
+| 位置 | 生成实现 |
+|---|---|
+| `engine.js placeBox()` | 内联生成（默认 1 / 0.18） |
+| `powerup.js maybeSpawn()` | 独立实现（默认 2 / 0.18） |
+
+`main.js` 每 tick 调 `maybeSpawn`，两处叠加后实测生成率 **12.6%/tick**，是设计值的近 2 倍。
+
+修复：
+- `config.js` 补 `POWERUP_SPAWN_CHANCE=0.06` / `FIELD_POWERUP_MAX=2` / `POWERUP_LIFETIME=8000` 作为单一真源
+- `engine.js` 删除 `placeBox` 内联道具生成（`placeBox` 只补箱子）
+- 实测：`placeBox` 生成道具 **0 次**；`maybeSpawn` 生成率 **5.88%**（期望 6%）
+
+### 同步修正的过期描述
+
+| 节点 | 原描述 | 修正为 |
+|---|---|---|
+| `phase-coding` | test 8 用例 | 14 用例 / 16 文件 2300 行 |
+| `phase-review` | pass=8 fail=0 | pass=14 fail=0 |
+| `phase-iterate` | [ ]音效 [ ]移动端 [ ]难度曲线 | 全部 [✓] |
+| `flow-tick` | ts-lastTick >= tickMs | acc >= tickMs（累加器 + 慢动作时间缩放） |
+
+### 架构图补全
+
+游戏有 12 个模块，架构图原本只画了 6 张卡。已补 7 张
+（audio / particle / screenfx / powerup / stats / difficulty / tutorial）
+和 7 条依赖连线，现在 13 张架构卡与代码一一对应。
+
+## 当前状态（rev 281）
+
+| 项 | 值 |
+|---|---|
+| 游戏代码 | 16 文件 / 2295 行，`npm test` 14/14 |
+| 线上 | Pages HTTP 200，0 运行时错误 |
+| Canvas | 77 节点 / 45 边 / 20 注释，单 room |
+| 布局校验 | 卡片重叠 0 / 连线穿卡 0 / 出界 0 |
+| elyfn CI | pass=14 fail=0 |
