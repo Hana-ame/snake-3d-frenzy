@@ -448,3 +448,71 @@ engine 10 · difficulty 5 · particle 4 · screenfx 4 · tutorial 4 · audio 3 �
 原因：当前布局虽不规则（10 列 × 15 行、大量空位），但正是这些错位让
 绕行控制点有空间。改成规整密排后，边只能直连，必然穿卡；再加绕行
 则交叉反弹。结论：fn 区重排是**收益为负**的方向，不做。
+
+## 第六轮：fn 节点依赖声明核实（2026-11-30）
+
+第五轮修了 arch 层的 API 声明。本轮把同一套「图上写的字是否属实」的检查下沉到 fn 层：39 个函数节点的 body 里写的「依赖」是否正确。
+
+### 起点：只有 7 个节点写了依赖，且多数不准
+
+先抽查这 7 个，发现两类问题：
+
+1. 符号名写错/写泛：图上写「依赖: iso」，实际调用的是 gridToScreen()（iso.js 的导出名是 gridToScreen，不是 iso）。图上写「mix」，源码里根本没有 mix 这个函数。
+2. 凭印象写：fn-step 写「依赖: GRID, FRENZY_*, MIN_TICK, BASE_TICK」，实测 step() 函数体内 GRID / MIN_TICK / BASE_TICK 各出现 0 次。
+
+### fn-step 的真实情况（最典型）
+
+step() 不直接引用任何 CONFIG 常量，所有配置经 state 传入：
+
+    s.cfg.FRENZY.{CHAIN, WINDOW, DURATION, MULTIPLIER}
+    s.cfg.SCORE.{PER_BOX, CHAIN_BONUS}
+    s.grid（这是状态字段，不是 GRID 常量）
+
+调用的是 expireEffects() / placeBox() / withEvents() 三个内部函数。图上原来那句「依赖: GRID, FRENZY_*, MIN_TICK, BASE_TICK」四个里三个是错的。
+
+### 实测得到的真实依赖表
+
+逐个函数提取函数体内实际出现的 cfg./CONFIG. 路径与外部调用：
+
+| 节点 | 真实依赖 |
+|---|---|
+| fn-create | cfg.GRID, cfg.SNAKE_START_LENGTH, cfg.BASE_TICK；调用 placeBox |
+| fn-step | s.cfg.FRENZY.*, s.cfg.SCORE.*, s.grid；调用 expireEffects/placeBox/withEvents |
+| fn-render | cfg.COLORS.{BG_TOP,BG_BOTTOM,GRID,GRID_ACCENT,GRID_BORDER}, cfg.TILE, cfg.POWERUP_TYPES；调用 gridToScreen/drawIsoTile |
+| fn-drawgrid | cfg.COLORS.{GRID,GRID_ACCENT,GRID_BORDER}；调用 gridToScreen/drawIsoTile |
+| fn-drawsnake | cfg.COLORS, cfg.TILE；调用 gridToScreen/drawIsoTile |
+| fn-drawbox | cfg.COLORS, cfg.TILE；调用 gridToScreen/drawIsoTile |
+| fn-iso | 经参数传入的 cfg.TILE / cfg.ISO.{X,Y}，函数内自带默认值 40/0.9/0.45 |
+| fn-getdiff | cfg.DIFFICULTY.{MAX_LEVEL, SCORE_PER_LEVEL} |
+| fn-gettick | cfg.DIFFICULTY, cfg.BASE_TICK, cfg.MIN_TICK |
+| fn-spawnp | cfg.POWERUP_SPAWN_CHANCE, cfg.FIELD_POWERUP_MAX, cfg.POWERUP_TYPES |
+| fn-applyp | g.cfg.POWERUP_TYPES.{SPEED,SHIELD,BOMB,ICE} |
+| fn-ptype | CONFIG.POWERUP_TYPES（含 color/duration/tickFactor） |
+| fn-initstats | CONFIG.STORAGE_KEYS.{BEST, HISTORY} |
+| fn-updatestats | CONFIG.STORAGE_KEYS |
+| fn-showtut / fn-checktut | 模块级 const KEY = CONFIG.STORAGE_KEYS.TUTORIAL_SEEN |
+
+### 补齐范围
+
+原本只有 7 个节点写依赖，本轮补齐到 16 个。新增依赖声明的 9 个：
+fn-getdiff / fn-gettick / fn-spawnp / fn-applyp / fn-ptype / fn-initstats / fn-updatestats / fn-showtut / fn-checktut
+
+### 校验方法
+
+两条脚本，递进：
+
+1. 粗校验：声明的 cfg.X.Y 叶子名是否在该节点映射的源文件里出现过 → 16/16 通过
+2. 严格校验：是否真在对应函数体内出现 → 12/15 通过，3 个告警
+
+3 个告警逐个查证后确认是脚本误报，但暴露了声明措辞不精确：
+
+- fn-iso：写 cfg.TILE，实际代码是 cfg.TILE ?? 40（带默认值），符号确实存在
+- fn-showtut/fn-checktut：CONFIG.STORAGE_KEYS.TUTORIAL_SEEN 是在模块顶层 const KEY = ... 求值，不在函数体内
+
+已把措辞改成「模块级 const KEY = ...（模块顶层求值，非函数内引用）」，并给 fn-iso 补上默认值说明。修正后 15/15 全部通过。
+
+### 结论
+
+架构图的 fn 层原来是一堆「凭印象写的依赖」。这批错漏的共同点：
+写的是模块名（iso）而不是函数名（gridToScreen）；
+写的是直觉上该依赖的常量而不是代码里真正引用的。
