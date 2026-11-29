@@ -1,100 +1,63 @@
-import { createGame, placeBox, step, setDir } from "./engine.js";
-import { render } from "./render.js";
+import { createGame, step, placeBox, setDir } from "./engine.js";
 import { initAudio, playEat, playFrenzy, playOver } from "./audio.js";
+import { render } from "./render.js";
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
-const startEl = document.getElementById("start");
-const pauseEl = document.getElementById("pause");
-const overEl = document.getElementById("over");
-const startBtn = document.getElementById("startBtn");
-const restartBtn = document.getElementById("restartBtn");
-
+const overlayStart = document.getElementById("overlay-start");
+const overlayOver = document.getElementById("overlay-over");
+const overlayFrenzy = document.getElementById("overlay-frenzy");
 const scoreEl = document.getElementById("score");
-const frenzyEl = document.getElementById("frenzy");
+const bestEl = document.getElementById("best");
 
-const finalScoreEl = document.getElementById("finalScore");
-const highScoreEl = document.getElementById("highScore");
+const HS_KEY = "snakeHighScore";
+const SWIPE_MIN = 24; // minimum px of travel to count as a swipe
 
-const HIGH_SCORE_KEY = "snake-high-score";
+let game = createGame();
+let best = Number(localStorage.getItem(HS_KEY) || 0);
+let running = false; // false -> waiting for input (start or restart)
+let audioStarted = false;
 
-let g = null;
-let running = false;
-let paused = false;
-let lastTime = 0;
-let acc = 0;
+if (bestEl) bestEl.textContent = best;
+if (scoreEl) scoreEl.textContent = game.score;
 
-function getHighScore() {
-  return Number(localStorage.getItem(HIGH_SCORE_KEY) || 0);
+// ---------------------------------------------------------------- overlays
+function hideOverlays() {
+  overlayStart.classList.add("hidden");
+  overlayOver.classList.add("hidden");
 }
 
-function saveHighScore(score) {
-  const best = getHighScore();
-  if (score > best) {
-    localStorage.setItem(HIGH_SCORE_KEY, String(score));
-    return score;
-  }
-  return best;
-}
-
-function show(el) {
-  if (el) el.classList.remove("hidden");
-}
-
-function hide(el) {
-  if (el) el.classList.add("hidden");
-}
-
-function updateHud() {
-  if (!g) return;
-  scoreEl.textContent = String(g.score);
-  frenzyEl.textContent = g.frenzy ? "ON" : String(g.chain);
-}
-
-function startGame() {
-  g = createGame();
-  placeBox(g);
-  running = true;
-  paused = false;
-  lastTime = performance.now();
-  acc = 0;
-  hide(startEl);
-  hide(overEl);
-  hide(pauseEl);
-  updateHud();
-}
-
+// Begin a fresh game (first start or restart after game over).
 function begin() {
-  initAudio();
-  startGame();
-}
+  // Ignore if a game is already running and not over.
+  if (running && !game.over) return;
 
-function gameOver() {
-  running = false;
-  paused = false;
-  const best = saveHighScore(g.score);
-  if (finalScoreEl) finalScoreEl.textContent = String(g.score);
-  if (highScoreEl) highScoreEl.textContent = String(best);
-  hide(startEl);
-  hide(pauseEl);
-  show(overEl);
-  playOver();
-}
+  game = createGame();
+  placeBox(game);
+  running = true;
 
-function togglePause() {
-  if (!running || !g || g.over) return;
-  paused = !paused;
-  if (paused) {
-    show(pauseEl);
-  } else {
-    hide(pauseEl);
-    lastTime = performance.now();
-    acc = 0;
+  if (!audioStarted) {
+    initAudio();
+    audioStarted = true;
   }
+
+  hideOverlays();
+  if (scoreEl) scoreEl.textContent = game.score;
 }
 
-const DIRS = {
+function endGame() {
+  running = false;
+  if (game.score > best) {
+    best = game.score;
+    localStorage.setItem(HS_KEY, String(best));
+    if (bestEl) bestEl.textContent = best;
+  }
+  overlayOver.classList.remove("hidden");
+}
+
+// ---------------------------------------------------------------- keyboard
+const KEYS = {
   ArrowUp: { x: 0, y: -1 },
   ArrowDown: { x: 0, y: 1 },
   ArrowLeft: { x: -1, y: 0 },
@@ -105,55 +68,101 @@ const DIRS = {
   d: { x: 1, y: 0 },
 };
 
-function loop(now) {
-  requestAnimationFrame(loop);
-  if (!running || !g) return;
-
-  const dt = now - lastTime;
-  lastTime = now;
-
-  if (!paused) {
-    acc += dt;
-    let stepped = false;
-    while (acc >= g.tickMs) {
-      const prevChain = g.chain;
-      const prevFrenzy = g.frenzy;
-
-      step(g, now);
-      acc -= g.tickMs;
-      stepped = true;
-
-      if (g.chain > prevChain) playEat();
-      if (g.frenzy && !prevFrenzy) playFrenzy();
-
-      if (g.over) {
-        gameOver();
-        return;
-      }
-    }
-    if (stepped) updateHud();
-  }
-
-  render(ctx, g);
-}
-
-startBtn.addEventListener("click", begin);
-restartBtn.addEventListener("click", begin);
-
-document.addEventListener("keydown", (e) => {
-  if (!running || !g || g.over) return;
-
-  const dir = DIRS[e.key] || DIRS[e.key.toLowerCase()];
-  if (dir) {
+window.addEventListener("keydown", (e) => {
+  const d = KEYS[e.key] || KEYS[e.key.toLowerCase()];
+  if (d) {
     e.preventDefault();
-    if (!paused) setDir(g, dir);
-    return;
-  }
-
-  if (e.key === " " || e.key.toLowerCase() === "p") {
+    setDir(game, d);
+    begin();
+  } else if (e.key === " " || e.key === "Enter") {
     e.preventDefault();
-    togglePause();
+    begin();
   }
 });
 
+// ---------------------------------------------------------------- touch
+let touchStart = null;
+
+canvas.addEventListener(
+  "touchstart",
+  (e) => {
+    e.preventDefault();
+    const t = e.changedTouches[0];
+    touchStart = { x: t.clientX, y: t.clientY };
+  },
+  { passive: false }
+);
+
+canvas.addEventListener(
+  "touchend",
+  (e) => {
+    e.preventDefault();
+    if (!touchStart) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touchStart.x;
+    const dy = t.clientY - touchStart.y;
+    touchStart = null;
+
+    // Short tap -> start / restart.
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_MIN) {
+      begin();
+      return;
+    }
+
+    // Swipe -> pick the axis with the larger displacement.
+    let d;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      d = { x: dx > 0 ? 1 : -1, y: 0 };
+    } else {
+      d = { x: 0, y: dy > 0 ? 1 : -1 };
+    }
+    setDir(game, d);
+    begin();
+  },
+  { passive: false }
+);
+
+// Tapping an overlay also starts / restarts.
+overlayStart.addEventListener("click", begin);
+overlayOver.addEventListener("click", begin);
+
+// ---------------------------------------------------------------- loop
+let last = performance.now();
+let acc = 0;
+
+function loop(now) {
+  const dt = Math.min(now - last, 100);
+  last = now;
+
+  if (running && !game.over) {
+    acc += dt;
+    while (acc >= game.tickMs) {
+      acc -= game.tickMs;
+      const prevScore = game.score;
+      const prevFrenzy = game.frenzy;
+
+      step(game);
+
+      if (game.over) {
+        playOver();
+        endGame();
+        break;
+      }
+      if (game.score > prevScore) playEat();
+      if (game.frenzy && !prevFrenzy) playFrenzy();
+    }
+  }
+
+  // Frenzy overlay is only visible while a frenzy is active.
+  overlayFrenzy.classList.toggle("hidden", !(game.frenzy && !game.over));
+
+  if (scoreEl) scoreEl.textContent = game.score;
+
+  render(canvas, ctx, game, now);
+  requestAnimationFrame(loop);
+}
+
+// ---------------------------------------------------------------- boot
+hideOverlays();
+overlayFrenzy.classList.add("hidden");
 requestAnimationFrame(loop);
