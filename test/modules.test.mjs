@@ -17,6 +17,7 @@ import { createAudio } from '../src/audio.js';
 import { createParticles } from '../src/particle.js';
 import { createScreenFx } from '../src/screenfx.js';
 import { createStats } from '../src/stats.js';
+import { createGame, step } from '../src/engine.js';
 import { shouldShowTutorial, markTutorialSeen, showTutorial, hideTutorial } from '../src/tutorial.js';
 import { getDifficulty, getTickMs } from '../src/difficulty.js';
 
@@ -252,4 +253,199 @@ test('difficulty：getTickMs 与 getDifficulty 联动、下限 MIN_TICK', () => 
     CONFIG.BASE_TICK - (CONFIG.DIFFICULTY.MAX_LEVEL - 1) * d.TICK_STEP,
   );
   assert.equal(getTickMs(1e9), capped);
+});
+
+// ─── 补充：真实发声路径（原用例只测 node 无 window 的 no-op）───
+function withMockAudioContext(fn) {
+  const log = { osc: [], gain: [], connects: [] };
+  const prev = globalThis.window;
+  class MockOsc {
+    constructor() {
+      this.type = 'sine';
+      this.frequency = {
+        setValueAtTime: (v, t) => log.osc.push({ op: 'setFreq', v, t }),
+        exponentialRampToValueAtTime: (v, t) => log.osc.push({ op: 'rampFreq', v, t }),
+      };
+    }
+    connect(g) { log.connects.push('osc->gain'); return g; }
+    start(t) { log.osc.push({ op: 'start', t }); }
+    stop(t) { log.osc.push({ op: 'stop', t }); }
+  }
+  class MockGain {
+    constructor() {
+      this.gain = {
+        setValueAtTime: (v, t) => log.gain.push({ op: 'set', v, t }),
+        exponentialRampToValueAtTime: (v, t) => log.gain.push({ op: 'ramp', v, t }),
+      };
+    }
+    connect(d) { log.connects.push('gain->dest'); return d; }
+  }
+  class MockAC {
+    constructor() { this.state = 'running'; this.currentTime = 0; this.destination = { id: 'dest' }; }
+    createOscillator() { return new MockOsc(); }
+    createGain() { return new MockGain(); }
+    resume() { this.state = 'running'; return Promise.resolve(); }
+  }
+  try {
+    globalThis.window = { AudioContext: MockAC };
+    return fn(log);
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+}
+
+test('audio：有 AudioContext 时 play 真正驱动 oscillator（tone 路径）', () => {
+  withMockAudioContext((log) => {
+    const audio = createAudio();
+    audio.play('eat');
+    const ops = log.osc.map((e) => e.op);
+    assert.ok(ops.includes('setFreq'), '应设置起始频率');
+    assert.ok(ops.includes('start'), '应 start 振荡器');
+    assert.ok(ops.includes('stop'), '应 stop 振荡器');
+    assert.ok(log.connects.includes('osc->gain'), '应连 osc->gain');
+    assert.ok(log.connects.includes('gain->dest'), '应连 gain->dest');
+    assert.ok(log.gain.length >= 2, '应有 gain 包络');
+  });
+});
+
+test('audio：六个音效名各自驱动振荡器；box 双音事件数多于单音 ui', () => {
+  withMockAudioContext((log) => {
+    const audio = createAudio();
+    const counts = {};
+    for (const n of ['eat', 'box', 'frenzy', 'death', 'powerup', 'ui']) {
+      const c = log.osc.length;
+      audio.play(n);
+      counts[n] = log.osc.length - c;
+      assert.ok(counts[n] > 0, n + ' 应产生振荡器事件');
+    }
+    assert.ok(counts.box > counts.ui, 'box 双音应多于 ui 单音');
+  });
+});
+
+test('audio：静音时不发声；未知音效名不抛错不发声', () => {
+  withMockAudioContext((log) => {
+    const audio = createAudio();
+    audio.toggle();
+    assert.equal(audio.muted, true);
+    const before = log.osc.length;
+    audio.play('eat');
+    assert.equal(log.osc.length, before, '静音时不应驱动振荡器');
+    audio.toggle();
+    assert.equal(audio.muted, false);
+    const before2 = log.osc.length;
+    assert.doesNotThrow(() => audio.play('__nonexistent__'));
+    assert.equal(log.osc.length, before2, '未知音效不应发声');
+  });
+});
+
+// ─── 补充：stats 的 localStorage 真读写路径 ───
+function withMockLocalStorage(seed, fn) {
+  const prev = globalThis.localStorage;
+  const store = { ...seed };
+  globalThis.localStorage = {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; },
+  };
+  try { return fn(store); }
+  finally { if (prev === undefined) delete globalThis.localStorage; else globalThis.localStorage = prev; }
+}
+
+test('stats：load 从 localStorage 读回最高分与历史', () => {
+  withMockLocalStorage({ 'snake3d.best': '123', 'snake3d.history': '[{"score":100}]' }, () => {
+    const s = createStats();
+    s.load();
+    assert.equal(s.best, 123);
+    assert.equal(s.history.length, 1);
+    assert.equal(s.history[0].score, 100);
+  });
+});
+
+test('stats：load 对损坏数据降级（非法分数/非数组历史/坏 JSON）', () => {
+  withMockLocalStorage({ 'snake3d.best': 'abc' }, () => {
+    const s = createStats();
+    s.load();
+    assert.equal(s.best, 0);
+  });
+  withMockLocalStorage({ 'snake3d.best': '1', 'snake3d.history': '{"a":1}' }, () => {
+    const s = createStats();
+    s.load();
+    assert.ok(Array.isArray(s.history));
+    assert.equal(s.history.length, 0);
+  });
+  withMockLocalStorage({ 'snake3d.best': '1', 'snake3d.history': '{bad json' }, () => {
+    const s = createStats();
+    assert.doesNotThrow(() => s.load());
+  });
+});
+
+test('stats：save 真正写入 localStorage', () => {
+  withMockLocalStorage({}, (store) => {
+    const s = createStats();
+    s.record({ score: 50, stats: { eaten: 3, maxChain: 2, frenzyCount: 1, survivalTime: 9000 }, deathCause: 'wall' });
+    s.save();
+    assert.equal(store['snake3d.best'], '50');
+    const parsed = JSON.parse(store['snake3d.history']);
+    assert.equal(parsed[0].score, 50);
+    assert.equal(parsed[0].cause, 'wall');
+  });
+});
+
+test('stats：record 对 null 入参走默认值；分数不高于 best 不更新', () => {
+  const s = createStats();
+  assert.doesNotThrow(() => s.record(null));
+  const e = s.history[0];
+  assert.equal(e.score, 0);
+  assert.equal(e.eaten, 0);
+  assert.equal(e.cause, null);
+  const s2 = createStats();
+  s2.record({ score: 100 });
+  s2.record({ score: 50 });
+  assert.equal(s2.best, 100);
+});
+
+
+// ─── 补充：engine 的 BOMB 道具分支（原用例未覆盖）───
+test('engine：吃 BOMB 清场并按 PER_BOX 加分 + POWERUP_SCORE(15)', () => {
+  let g = createGame(CONFIG);
+  const head = g.snake[0];
+  const bx = head.x + g.dir.x;
+  const by = head.y + g.dir.y;
+  g = { ...g, fieldPowerups: [{ x: bx, y: by, type: 'BOMB', until: g.now + 5000 }] };
+  const boxCountBefore = g.boxes.length;
+  assert.ok(boxCountBefore > 0, '开局应有箱子');
+  const scoreBefore = g.score;
+
+  const g2 = step(g, { now: g.now + g.tickMs });
+
+  assert.ok(g2.events.includes('powerup:BOMB'), '应有 powerup:BOMB 事件');
+  assert.ok(g2.events.includes('bomb'), '应有 bomb 事件');
+  const expectedGain = boxCountBefore * CONFIG.SCORE.PER_BOX + 15;
+  assert.equal(g2.score - scoreBefore, expectedGain, '加分应为清净箱子*PER_BOX + 15');
+  assert.ok(g2.boxes.length > 0, '清场后应立即 placeBox 补场（设计行为）');
+  assert.equal(g2.alive, true, '吃道具不应致死');
+});
+
+
+test('engine：吃 SPEED / ICE / SHIELD 道具分别走对应分支', () => {
+  // SPEED 与 ICE 走同一分支：写入 powerups 计时数组
+  for (const type of ['SPEED', 'ICE']) {
+    let g = createGame(CONFIG);
+    const head = g.snake[0];
+    g = { ...g, fieldPowerups: [{ x: head.x + g.dir.x, y: head.y + g.dir.y, type, until: g.now + 5000 }] };
+    const g2 = step(g, { now: g.now + g.tickMs });
+    assert.ok(g2.events.includes('powerup:' + type), type + ' 应有拾取事件');
+    assert.equal(g2.alive, true, type + ' 不应致死');
+    assert.ok(Array.isArray(g2.powerups), type + ' 应写入 powerups 计时数组');
+    assert.ok(g2.powerups.some((p) => p.type === type), type + ' 应在 powerups 中');
+    assert.ok(g2.powerups.every((p) => p.type === type), type + ' 同类型不应重复');
+  }
+
+  // SHIELD 走另一分支：shield 置 true
+  let g = createGame(CONFIG);
+  const head = g.snake[0];
+  g = { ...g, fieldPowerups: [{ x: head.x + g.dir.x, y: head.y + g.dir.y, type: 'SHIELD', until: g.now + 5000 }] };
+  const g2 = step(g, { now: g.now + g.tickMs });
+  assert.ok(g2.events.includes('powerup:SHIELD'), 'SHIELD 应有拾取事件');
+  assert.equal(g2.shield, true, 'SHIELD 应把 shield 置 true');
 });
