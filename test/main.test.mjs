@@ -91,6 +91,17 @@ async function loadMain() {
   return SHARED;
 }
 
+/**
+ * 重置到「刚开局」状态：点击再次开始会重建 state 并清空 acc/phase。
+ * 因为模块是单例，测试间会共享同一份 state，必须显式重置。
+ */
+async function freshGame() {
+  const ctx = await loadMain();
+  // 先点一次 again 确保进入 playing（若已在 playing 也会重建 state）
+  ctx.listeners['btn-again'].click();
+  return ctx;
+}
+
 test('main：模块可在 DOM mock 下加载，并注册全部交互监听器', async () => {
   const { listeners, restore } = await loadMain();
   try {
