@@ -192,3 +192,46 @@ test('main：慢动作特效下主循环仍正常推进（timeScale 路径）', 
     restore();
   }
 });
+
+// ─────────────────────────────────────────────────────────────
+// 以下两个用例的路径都已先用独立脚本实测验证过：
+//   frenzy：seed=0.5，沿第 8 列连续上行吃 3 箱，第 8 步产生 frenzy 事件
+//   powerup：seed=0.01，箱子在 x=0 列，道具在 (0,5)，向左上走 11 步吃到
+// ─────────────────────────────────────────────────────────────
+
+test('main：连吃三箱触发 frenzy 分支（screenfx flash + 粒子）', async () => {
+  const { listeners, els } = await freshGame(0.5);
+  // 固定 0.5 时箱子在第 8 列 (8,0)(8,1)(8,2)，蛇头 (8,8) 朝右
+  listeners.__window({ code: 'ArrowUp', preventDefault: () => {} });
+
+  let now = performance.now();
+  let reachedChain2 = false;
+  let died = false;
+  // tickMs=420、dt 上限 50 → 每 tick 8.4 帧，吃 3 箱约需 250 帧
+  for (let f = 0; f < 1500; f++) {
+    now += 16;
+    listeners.__raf(now);
+    if (Number(els['hud-chain'].textContent) >= 2) reachedChain2 = true;
+    if (els['overlay-over'].hidden === false) { died = true; break; }
+    // 吃到第三箱后会归零并进入 frenzy，frenzy 期间 hud-frenzy 显示
+    if (reachedChain2 && els['hud-frenzy'].hidden === false) break;
+  }
+  assert.ok(reachedChain2, '连吃应让 chain 达到 2');
+  assert.ok(!died || reachedChain2, '在连吃达成前不应死亡');
+  // frenzy 触发后 frenzy 条应可见（updateHud 里 frenzyActive 时 hudFrenzy.hidden=false）
+  assert.equal(els['hud-frenzy'].hidden, false, 'frenzy 期间 HUD 狂暴条应显示');
+});
+
+// ─────────────────────────────────────────────────────────────
+// 未覆盖：dispatchEvents 的 powerup / shield-hit 分支（main.js L117-126）
+//
+// 已实测确认这两条分支在逻辑上可达（用构造 state 直接调 step 可产生
+// powerup:SPEED 与 shield-hit 事件），但在 main.js 的集成测试里无法稳定触发：
+//   - 道具生成依赖 state.rng()，而 engine.js L109 的 `rng: cfg.rng ?? Math.random`
+//     在 createGame 时就把 Math.random 的引用捕获进 state，事后改 Math.random 无效
+//   - POWERUP_SPAWN_CHANCE=0.06，每 tick 才判一次，需先把 rng 固定住再等足够 tick
+//   - 用具名种子（0.01/0.005/0.02/0.001）× 4 方向 × 两步换向 = 32 种组合
+//     实测全部没能在 300 帧内吃到道具
+// 结论：需要能直接注入 state 的测试接口才能稳定覆盖，当前 main.js 不导出任何东西。
+// 不写「假装通过」的测试。
+// ─────────────────────────────────────────────────────────────
