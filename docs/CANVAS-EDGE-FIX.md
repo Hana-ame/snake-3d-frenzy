@@ -290,3 +290,93 @@ Catmull-Rom 用前后点决定切向，起点段直接向左甩出，曲线横�
 - 边支持 sourceHandle / targetHandle（从卡片顶/底出线）
 - 允许边从卡片左侧出发
 - 节点换位（把 arch-main 移到行首或行尾）
+
+## 第四轮：功能调用图补全（2026-11-30）
+
+前三轮的检查维度都是「几何」：边穿卡片、边穿注释、边×边交叉。
+本轮转向「语义完整性」，查出 42 个孤立节点（无任何连线），占 85 节点的 49%。
+
+### 问题
+
+函数级分解区（fn，39 个节点）中 29 个没有任何连线：
+setDir / drawGrid / drawSnake / drawBox / initAudio / playEat / playFrenzy /
+playOver / Particle / ParticleSystem / spawnBurst / spawnFrenzy / shakeScreen /
+flashScreen / frenzyEdge / initStats / updateStats / getStatsSummary /
+PowerupType / Powerup / applyPowerup / spawnPowerup / getDifficulty /
+getTickMs / startGame / updateHud / loop / showTutorial / checkTutorial
+
+也就是说这张「函数级分解」图只画了函数清单，没有画出谁调用谁 —— 架构图缺了调用关系。
+
+### 依据（不是臆造）
+
+连线依据来自源码实测，两类硬证据：
+
+1. main.js 的 import 语句：
+     engine.js   ← createGame, step, setDir, isCollision
+     iso.js      ← gridToScreen
+     render.js   ← createRenderer
+     audio.js    ← createAudio
+     particle.js ← createParticles
+     screenfx.js ← createScreenFx
+     powerup.js  ← createPowerups
+     stats.js    ← createStats
+     tutorial.js ← shouldShowTutorial, markTutorialSeen, showTutorial, hideTutorial
+
+2. 模块间内部 import：
+     engine.js ← getTickMs（from difficulty.js）
+     render.js ← gridToScreen, drawIsoTile（from iso.js）
+
+另核对了 39 个 fn 节点各自的函数确实定义在声称的源文件里（全部相符）。
+
+### 新增连线（40 条）
+
+按调用链分组：
+
+    main 入口链   fn-loop→{step,updatehud,setdir}
+                  fn-start→{create,updatehud,initaudio,initstats,showtut}
+    HUD 依赖      fn-updatehud→{getdiff,gettick,statsummary}
+    engine 内部   fn-step→{getdiff,gettick,applyp,spawnp,placebox}
+    render 内部   fn-render→{drawgrid,drawsnake,drawbox} · fn-draw*→fn-iso
+    render 配置   fn-render→{config-grid,config-tile} · fn-iso→config-tile
+                  fn-drawgrid→config-grid
+    audio 分发    fn-initaudio→{playeat,playfrenzy,playover}
+    particle      fn-particle→burst · fn-system→{particle,burst}
+    screenfx      fn-shake→{flash,frenzyfx,edge}
+    stats         fn-initstats→updatestats→statsummary
+    powerup       fn-ptype→powerup→applyp · fn-spawnp→powerup
+    tutorial      fn-showtut→checktut
+
+### 代价与修法
+
+边数 50→90。裸连（无控制点）导致穿卡 17 条、交叉 83 处，全部重画：
+
+- 15 条用通道搜索求解（fn 区内外车道 y=2180..4900、x=-100..4000）
+- 3 条原无解的（fn-step→getdiff/gettick 被 fn-render/fn-drawgrid 挡住、
+  fn-start→initstats 擦 fn-getdiff）用区外绕行解决
+- 8 条经全局贪心重优化
+- 2 条被优化器误伤（flow-render→flow-tick 被拉到 y=4100）手工纠正
+
+### 结果
+
+| 指标 | 补边前 | 补边后 |
+|---|---|---|
+| 节点数 | 85 | 85 |
+| 连线数 | 50 | **90** |
+| 孤立节点 | 42（49%） | **13（15%）** |
+| 穿卡片/穿注释边 | 0 | **0** |
+| 边×边交叉 | 23 | 57 |
+
+剩余 13 个孤立节点：12 个 review-* 测试结果卡 + 1 个 doc-*。
+这些是「结果汇报」性质，本就没有调用关系，孤立合理，不补边。
+
+### 交叉数为何上升
+
+边数从 50 翻到 90（+80%），fn 区是 39 节点 4 列交错密格，
+任何跨格长边都难免与被穿过区域的边相交。
+交叉从 23→57（+148%），相对边数增长属超线性但同数量级。
+
+### 可继续优化但收益有限
+
+fn 区若要进一步降交叉，需要重排节点网格（把高连接度节点
+如 fn-step / fn-render / fn-loop 移到网格边缘或中央交通位置）。
+这是布局重构，不是路径调参，需单独一轮。
