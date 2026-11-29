@@ -1,5 +1,8 @@
 {
   "name": "snake-3d-frenzy",
+  "engines": {
+    "node": ">=18.17.0"
+  },
   "version": "0.1.0",
   "description": "Angry Snake 3D · 3D 等距贪吃蛇吃箱子游戏（FRENZY 狂暴模式）",
   "type": "module",
