@@ -197,9 +197,9 @@ function loop(now) {
   raf = requestAnimationFrame(loop);
   const dt = Math.min(50, now - lastAnim);
   lastAnim = now;
-  animMs += dt;
 
   const ts = screenfx.update(dt / 1000);
+  animMs += dt * ts; // 渲染动画相位也随 slowmo 缩放
 
   if (phase === 'playing' && !paused) {
     acc += dt * ts; // slowmo 时间缩放
@@ -232,7 +232,7 @@ function loop(now) {
   });
 
   renderer.draw(renderState, animMs);
-  particles.update(dt / 1000);
+  particles.update((dt * ts) / 1000); // 粒子也随 slowmo 缩放
   particles.draw(ctx);
   if (phase === 'playing') updateHud();
 }
