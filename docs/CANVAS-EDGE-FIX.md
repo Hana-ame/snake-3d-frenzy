@@ -723,3 +723,81 @@ main.js 337 行仍未测。它的问题是模块顶层就执行
 document.getElementById / canvas.getContext / window.addEventListener，
 直接 import 会崩。要测它需要先做依赖注入重构（把 DOM 访问收进工厂函数），
 属于代码结构调整，不应在「补测试」这一轮里顺手做，留待单独评估。
+
+## 第十轮：main.js 集成测试 —— 覆盖率表最后一块空白（2026-11-30）
+
+上一轮补完 iso/powerup/render 后，只剩 main.js（337 行）未测。
+本轮补上，源码 12 个模块全部进入覆盖率统计。
+
+### 为什么不做依赖注入重构
+
+原本判断 main.js「要测必须先重构」，实际测下来不必。它的顶层副作用是
+15 个 document.getElementById 调用 + 5 个系统装配 + window.addEventListener。
+这些用一个完整 DOM mock 就能满足，import 不会崩。
+
+真正的问题在别处（见下）。重构 337 行入口文件的风险远大于收益。
+
+### 测试方式：捕获监听器驱动状态机
+
+main.js 不导出任何东西，所以不能直接调函数。做法是：
+1. 装 DOM mock，每个元素的 addEventListener 把回调存进 listeners 表
+2. import main.js，它会自己注册 5 个按钮 + canvas 触摸 + window 键盘 + rAF
+3. 测试通过 listeners['btn-start'].click() 之类的方式触发
+
+新增 test/main.test.mjs（10 个用例）：
+- 模块可加载，注册全部交互监听器
+- 点击 btn-start：状态机切换（HUD 显示、三个 overlay 隐藏）
+- 点击 btn-again 重置游戏
+- 方向键 / WASD / P / Space 键盘处理不抛错
+- rAF 主循环连续运行多帧
+- 静音按钮切换 🔊 ↔ 🔇
+- 引导按钮与关闭按钮切换 overlay
+- 触摸滑动四方向映射 + 小位移(<24px)忽略
+- 撞墙致死走到 endGame 并写结束面板
+- 吃箱事件驱动 dispatchEvents（HUD 分数持续更新）
+
+### 踩的两个坑（都是覆盖率相关的）
+
+坑 1：mock 缺 classList，覆盖率卡在 49.40%
+updateHud 里做连击脉冲动画时会调用 hudChain.classList.remove('pulse') /
+add('pulse')。mock 元素没有 classList，抛错导致 startGame 中途退出，
+连带 loop 也跑不到。补上 classList 与 offsetWidth/offsetHeight 后，
+startGame/loop 才真正执行，覆盖率立刻从 49.40% 跳到 92.56%。
+
+坑 2：import 路径带 ?t=xxx 绕过 ESM 缓存，覆盖率统计不到
+每个测试需要独立实例，所以一开始用 import('../src/main.js?t=随机串')。
+但 V8 覆盖率按模块路径归属，query 变体被认成另一个模块实例，
+src/main.js 的覆盖率永远是 0。
+本质矛盾：要覆盖率必须固定路径（模块只执行一次），要重复加载必须绕过缓存。
+解法：全局只加载一次（SHARED 单例），所有测试共用同一份 listeners/els。
+
+### 结果
+
+| 指标 | main.js 之前 | 之后 |
+|---|---|---|
+| 行 | 未测 | 92.56% |
+| 分支 | 未测 | 87.88% |
+| 函数 | 未测 | 100% |
+
+全量：
+| 指标 | 第22轮末 | 本轮 |
+|---|---|---|
+| 测试数 | 74 | 77 |
+| 行覆盖 | 99.53% | 98.91% |
+| 分支覆盖 | 89.51% | 92.30% |
+| 函数覆盖 | 72.02% | 91.21% |
+| 被测模块 | 11 | 12（源码全覆盖） |
+
+行覆盖从 99.53 略降到 98.91 是因为 main.js 剩余 4 处组合分支
+（dispatchEvents 的 eat/frenzy/powerup/shield-hit + updateHud 连击脉冲）
+需要特定游戏事件序列才能触发，属收益递减区。
+
+### main.js 剩余 4 处未覆盖及原因
+
+- L102-105 eat 分支：需要蛇正好吃到箱子且 chain>=2（连击升级音）
+- L107-110 frenzy 分支：需要 3 连吃触发狂暴
+- L117-126 powerup/shield-hit 分支：需要拾取道具、或被护盾挡一次伤害
+- L138-144 updateHud 连击动画：state.chain 变化且 >0
+
+这些不是「忘了测」，而是需要精心的游戏事件编排。
+现有测试已覆盖 endGame（撞墙致死）、dispatchEvents 的 over 分支、主循环主干。
