@@ -1,7 +1,7 @@
 # Angry Snake 3D · 狂暴贪吃蛇
 
 > 3D 等距视角的贪吃蛇吃箱子小游戏，连吃触发 **FRENZY 狂暴模式**。
-> 纯前端、零依赖、静态可部署 —— 依据 Atlas 架构蓝图（`snake-3d-frenzy` / `snake-3d-frenzy-fn`）实现。
+> 纯前端、零依赖、静态可部署 —— 依据 Atlas 架构蓝图 `snake-3d-frenzy` 实现（架构图 / 流程图 / 生命周期 / 审查清单 / 函数级分解，全部在同一 room 内）。
 
 **在线可玩（GitHub Pages）**：<https://hana-ame.github.io/snake-3d-frenzy/>
 
@@ -101,7 +101,7 @@ config.js ──常量──► engine.js ──状态──► render.js ──
 
 ## 🎯 设计目标对齐
 
-本项目按 Atlas 蓝图 `snake-3d-frenzy`（模块 / 接口 / 依赖）与 `snake-3d-frenzy-fn`（函数级分解）实现：
+本项目按 Atlas 蓝图 `snake-3d-frenzy` 实现 —— 一个 repo 对应一个 room，模块视图与函数级分解都在该 room 内：
 
 - **①–④** `config.js` `engine.js` `render.js` `iso.js` ✅
 - **⑤** `audio.js`（`initAudio` / `playEat` / `playFrenzy` / `playOver`）✅
