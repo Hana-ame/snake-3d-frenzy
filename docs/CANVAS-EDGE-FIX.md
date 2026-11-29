@@ -1452,3 +1452,114 @@ mock 层测不了」。删掉名不副实的说法。
   让它左滑生效，就会破坏一条正确的游戏规则。
 
 `scripts/browser-touch-smoke.mjs` · commit `5a69569` → `cb87d7d`
+
+---
+
+## 第十九轮：同一个错误的第三次——「我没试过」当成「做不到」
+
+这一轮把 `⚠️ Pages 发布范围` 从待办清单里清掉了。它挂了整整十几轮，
+原因不是它难，是我一直没去查。
+
+### 我之前的说法
+
+> 「需要你在仓库 Settings → Pages → Source 改成 GitHub Actions。
+>  这一项我无法通过 canvas 或 elyfn 接口改动 GitHub 仓库设置。」
+
+这句话错在**假设**，不在执行。事实证明：
+
+```bash
+gh api -X PUT repos/Hana-ame/snake-3d-frenzy/pages -f build_type=workflow
+```
+
+一行。`build_type: legacy → workflow`。改完触发部署，暴露消失。
+
+### 泄露的实际范围
+
+`build_type` 是 `legacy`，`source: {branch: main, path: /}` —— 整个仓库根
+目录被当静态站点发布。实测线上：
+
+| 路径 | 状态 | 大小 |
+|---|---|---|
+| `/test/engine.test.mjs` | 200 | 6350B |
+| `/package.json` | 200 | 462B |
+| `/docs/CANVAS-EDGE-FIX.md` | 200 | 62917B |
+| `/scripts/browser-play-smoke.mjs` | 200 | 8321B |
+| `/.github/workflows/ci.yml` | 404 | — |
+
+最后一行看着像被保护了，其实只是 **Jekyll 默认排除下划线开头的路径**。
+换个文件名就会泄露。这是偶然，不是边界。
+
+也就是说：全部测试、全部构建脚本、全部内部文档、依赖清单，公开可读。
+
+### 一个值得注意的细节
+
+`pages.yml` 里**早就写好了** staging 逻辑：
+
+```yaml
+- name: Stage publish files
+  run: |
+    mkdir -p _site
+    cp index.html _site/
+    cp -r css src _site/
+```
+
+它只发布 14 个游戏必需文件，而不是 88K 测试 + 9.2M 截图。
+
+**但因为这个 workflow 从来没跑过**（`build_type=legacy` 时 Pages 用内建
+Jekyll 构建，不看 workflow），配置和运行态完全脱节。写了等于没写。
+
+这是「配置存在 ≠ 配置生效」的典型案例。检查一个防护措施是否有效，
+不能看文件里写没写，要看**它有没有真的执行过**、执行时输出了什么。
+
+### 补的守卫
+
+修完不算完。既然根因是「staging 写错了/被改回去了也没人发现」，
+就在部署前加一道闸门（`Verify publish scope has no repo internals`）：
+
+1. 必需文件缺失 → 失败（`index.html` / `src/config.js` / `engine.js` /
+   `main.js` / `render.js` / `css/style.css`）
+2. 内部路径出现 → 失败（`test/` `docs/` `scripts/` `.github/`
+   `package.json` `node_modules/` `.env` `README.md` `Makefile`）
+3. 顶层白名单：`_site/` 下只允许 `index.html` / `css` / `src`
+
+本地 4 个场景实测：
+
+| 场景 | 退出码 | 输出 |
+|---|---|---|
+| 正常 staging | 0 | `14 files, no repo internals` |
+| 混入 `test/` | 1 | `repo internal leaked: test` |
+| 混入 `package.json` | 1 | `repo internal leaked: package.json` |
+| 缺少 `engine.js` | 1 | `missing required asset: src/engine.js` |
+
+线上 CI 日志确认执行：`✓ publish scope verified: 14 files, no repo internals`
+
+### 修复后验证
+
+| 检查 | 结果 |
+|---|---|
+| 6 个内部文件 | 全部 404 |
+| 7 个游戏文件 | 全部 200 |
+| canvas 尺寸 | 780×437（DPR 生效） |
+| 教程 overlay | 显示（JS 已执行） |
+| 点击开始后非空像素 | 3409 |
+| 画面 hash | 变化（蛇在动） |
+| 失败请求 / JS 异常 | 0 / 0 |
+
+### 提炼
+
+这是同一类错误的**第三次**：
+
+- 第十三四轮：断言 powerup 不可达（帧数学假设错了，实际可达）
+- 第三十二轮：断言 `git-gateway` / `atlas-hybrid-canvas` 无法修
+  （没试过 `git clone`，实际能克隆，两项都修了）
+- 本轮：断言 Pages 设置需人工（没试过 `gh api`，实际一行命令）
+
+三次的共同结构：**把「我没想到办法」表述成「没有办法」**。
+
+可操作的判据：
+
+> 说「这需要人工」之前，先查这个平台的 API 存不存在。
+> 说「这个改不了」之前，先确认我有没有真的尝试过修改。
+
+前者是查文档/试调用，成本几十秒；后者更简单 —— 回想一下自己到底
+执行过什么命令。如果答案是「我没执行过」，那就不是结论，是猜测。
