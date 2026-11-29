@@ -1,26 +1,79 @@
-// 结算统计：吃箱数 / 最大连吃 / FRENZY次数 / 存活时间
-const stats = { eaten: 0, maxChain: 0, frenzyCount: 0, survivalTime: 0 };
+/**
+ * src/stats.js
+ * ----------------------------------------------------------------
+ * 统计与持久化（localStorage）。
+ *
+ * 导出符号：
+ *   createStats() → { record(state), save(), load(), best, history }
+ *
+ * 键名取自 CONFIG.STORAGE_KEYS（BEST / HISTORY）。
+ * 环境无 localStorage（如 node 测试）时静默降级，不抛错。
+ * ----------------------------------------------------------------
+ */
 
-// 初始化统计对象
-export function initStats() {
-  stats.eaten = 0;
-  stats.maxChain = 0;
-  stats.frenzyCount = 0;
-  stats.survivalTime = 0;
-  return stats;
-}
+import CONFIG from './config.js';
 
-// 每步更新（g 为游戏状态对象）
-export function updateStats(g) {
-  if (g.eaten !== undefined) stats.eaten = Math.max(stats.eaten, g.eaten);
-  if (g.chain !== undefined) stats.maxChain = Math.max(stats.maxChain, g.chain);
-  if (g.frenzyCount !== undefined) stats.frenzyCount = Math.max(stats.frenzyCount, g.frenzyCount);
-  // 存活时间：优先取 g.tick（帧数），否则每步累加
-  if (g.tick !== undefined) stats.survivalTime = g.tick;
-  else stats.survivalTime += 1;
-}
+const MAX_HISTORY = 10;
 
-// 返回统计摘要字符串
-export function getStatsSummary() {
-  return `吃箱数:${stats.eaten} 最大连吃:${stats.maxChain} FRENZY次数:${stats.frenzyCount} 存活时间:${stats.survivalTime}`;
+export function createStats() {
+  const keys = CONFIG.STORAGE_KEYS;
+  let best = 0;
+  let history = [];
+
+  /** 从 localStorage 恢复 */
+  function load() {
+    try {
+      const b = localStorage.getItem(keys.BEST);
+      best = b ? parseInt(b, 10) || 0 : 0;
+      const h = localStorage.getItem(keys.HISTORY);
+      history = h ? JSON.parse(h) : [];
+      if (!Array.isArray(history)) history = [];
+    } catch {
+      /* localStorage 不可用 */
+    }
+    return { best, history };
+  }
+
+  /**
+   * 记录一局结果：更新最高分、推入历史（最多 MAX_HISTORY 条）。
+   * 纯内存操作，需显式 save() 落盘。
+   */
+  function record(state) {
+    const score = state?.score ?? 0;
+    if (score > best) best = score;
+    const entry = {
+      score,
+      eaten: state?.stats?.eaten ?? 0,
+      maxChain: state?.stats?.maxChain ?? 0,
+      frenzyCount: state?.stats?.frenzyCount ?? 0,
+      survivalMs: state?.stats?.survivalTime ?? 0,
+      cause: state?.deathCause ?? null,
+      at: Date.now(),
+    };
+    history = [entry, ...history].slice(0, MAX_HISTORY);
+    return { best, history };
+  }
+
+  /** 写入 localStorage */
+  function save() {
+    try {
+      localStorage.setItem(keys.BEST, String(best));
+      localStorage.setItem(keys.HISTORY, JSON.stringify(history));
+    } catch {
+      /* localStorage 不可用 */
+    }
+    return { best, history };
+  }
+
+  return {
+    record,
+    save,
+    load,
+    get best() {
+      return best;
+    },
+    get history() {
+      return history;
+    },
+  };
 }

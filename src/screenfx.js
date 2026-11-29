@@ -1,38 +1,101 @@
-// src/screenfx.js — 屏幕特效（DOM 实现）
+/**
+ * src/screenfx.js
+ * ----------------------------------------------------------------
+ * 屏幕特效（震动 / 闪白 / 慢动作）。
+ *
+ * 导出符号：
+ *   createScreenFx() → { trigger(name), update(dt), apply(ctx, w, h) }
+ *
+ * trigger(name)：
+ *   'shake'   → 撞击震动
+ *   'death'   → 死亡（强震 + 短慢动作）
+ *   'frenzy'  → FRENZY 开始闪红
+ *   'bomb'    → 炸弹闪橙
+ *   'flash'   → 通用闪白
+ *
+ * apply(ctx, w, h) 在场景之上绘制闪白覆盖层；震动偏移经 getShakeOffset()
+ * 供调用方在绘制场景前对 ctx 平移；时间缩放经 getTimeScale() 供主循环取用。
+ * ----------------------------------------------------------------
+ */
 
-function ensure(id, styleText) {
-  let el = document.getElementById(id);
-  if (!el) {
-    el = document.createElement('div');
-    el.id = id;
-    el.style.cssText = styleText;
-    document.body.appendChild(el);
+export function createScreenFx() {
+  let shake = 0;
+  let flash = 0;
+  let flashColor = '#ffffff';
+  let slowMs = 0;
+  let timeScale = 1;
+
+  function trigger(name) {
+    if (name === 'shake') {
+      shake = Math.max(shake, 12);
+    } else if (name === 'death') {
+      shake = Math.max(shake, 18);
+      flash = Math.max(flash, 0.35);
+      flashColor = '#ef4444';
+      slowMs = 300;
+    } else if (name === 'frenzy') {
+      flash = Math.max(flash, 0.7);
+      flashColor = '#ef4444';
+    } else if (name === 'bomb') {
+      flash = Math.max(flash, 0.5);
+      flashColor = '#fbbf24';
+    } else if (name === 'flash') {
+      flash = Math.max(flash, 0.6);
+      flashColor = '#ffffff';
+    } else if (name === 'slowmo') {
+      slowMs = 300;
+    }
   }
-  return el;
-}
 
-export function shakeScreen(intensity = 10) {
-  const body = document.body;
-  body.style.transition = 'transform 60ms';
-  body.style.transform = `translate(${(Math.random() - 0.5) * intensity}px, ${(Math.random() - 0.5) * intensity}px)`;
-  clearTimeout(shakeScreen._t);
-  shakeScreen._t = setTimeout(() => {
-    body.style.transition = 'transform 200ms';
-    body.style.transform = '';
-  }, 120);
-}
+  function update(dt) {
+    const dtms = dt * 1000;
+    shake = Math.max(0, shake - dtms * 0.05);
+    flash = Math.max(0, flash - dtms * 0.0025);
+    if (slowMs > 0) {
+      slowMs -= dtms;
+      timeScale = 0.35;
+      if (slowMs <= 0) {
+        slowMs = 0;
+        timeScale = 1;
+      }
+    }
+    return timeScale;
+  }
 
-export function flashScreen(color = 'white') {
-  const el = ensure('screenfx-flash', 'position:fixed;inset:0;pointer-events:none;z-index:9999;opacity:0;transition:opacity 90ms;');
-  el.style.background = color;
-  el.style.opacity = '0.85';
-  clearTimeout(flashScreen._t);
-  flashScreen._t = setTimeout(() => { el.style.opacity = '0'; }, 90);
-}
+  function getShakeOffset() {
+    if (shake <= 0) return { x: 0, y: 0 };
+    return {
+      x: (Math.random() - 0.5) * shake,
+      y: (Math.random() - 0.5) * shake,
+    };
+  }
 
-export function frenzyEdge() {
-  const el = ensure('screenfx-frenzy', 'position:fixed;inset:0;pointer-events:none;z-index:9998;box-shadow:inset 0 0 0 9999px rgba(255,0,0,0.35);transition:opacity 500ms;opacity:0;');
-  el.style.opacity = '1';
-  clearTimeout(frenzyEdge._t);
-  frenzyEdge._t = setTimeout(() => { el.style.opacity = '0'; }, 700);
+  function apply(ctx, w, h) {
+    if (flash > 0) {
+      ctx.save();
+      ctx.fillStyle = flashColor;
+      ctx.globalAlpha = Math.min(1, flash);
+      ctx.fillRect(-shake, -shake, w + shake * 2, h + shake * 2);
+      ctx.restore();
+    }
+  }
+
+  return {
+    trigger,
+    update,
+    apply,
+    getShakeOffset,
+    get timeScale() {
+      return timeScale;
+    },
+    get shake() {
+      return shake;
+    },
+    get flash() {
+      return flash;
+    },
+    get color() {
+      return flashColor;
+    },
+  };
 }

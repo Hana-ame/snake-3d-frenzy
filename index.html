@@ -1,26 +1,80 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>愤怒的贪吃蛇吃箱子3D</title>
-  <link rel="stylesheet" href="css/style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b1020" />
+  <title>Angry Snake 3D · 狂暴贪吃蛇</title>
+  <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
-  <header>
-    <h1>愤怒的贪吃蛇吃箱子3D</h1>
-    <div class="hud">
-      <span id="score">0</span>
-      <span id="frenzy">0</span>
-      <span id="best">0</span>
+  <div id="game-root">
+    <canvas id="game" width="800" height="600"></canvas>
+
+    <!-- HUD 层：分数 / 连击 / FRENZY 倒计时条（绝对定位，不遮挡 canvas 中心） -->
+    <div id="hud" class="hud" hidden>
+      <div class="hud-top">
+        <div class="hud-stat">
+          <span class="hud-label">分数 SCORE</span>
+          <span id="hud-score" class="hud-value">0</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-label">最高 BEST</span>
+          <span id="hud-best" class="hud-value">0</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-label">连击 CHAIN</span>
+          <span id="hud-chain" class="hud-value">0</span>
+        </div>
+      </div>
+
+      <div id="hud-frenzy" class="hud-frenzy" hidden>
+        <div class="hud-frenzy-label">🔥 FRENZY 狂暴 · 分数 x2</div>
+        <div class="hud-frenzy-track">
+          <div id="hud-frenzy-bar" class="hud-frenzy-bar"></div>
+        </div>
+      </div>
     </div>
-  </header>
-  <div id="stage">
-    <canvas id="game"></canvas>
-    <div id="start" class="overlay"><button id="startBtn">开始</button></div>
-    <div id="pause" class="overlay"></div>
-    <div id="over" class="overlay"><button id="restartBtn">再来一局</button></div>
+
+    <!-- 开始覆盖层 -->
+    <div id="overlay-start" class="overlay">
+      <div class="panel">
+        <h1 class="game-title">Angry Snake 3D</h1>
+        <p class="game-subtitle">狂暴贪吃蛇 · 连吃箱子触发 FRENZY</p>
+        <button id="btn-start" class="btn btn-primary" type="button">开始游戏</button>
+        <button id="btn-tutorial" class="btn btn-ghost" type="button">操作说明</button>
+      </div>
+    </div>
+
+    <!-- 教程覆盖层 -->
+    <div id="overlay-tutorial" class="overlay" hidden>
+      <div class="panel">
+        <h2 class="panel-title">操作说明</h2>
+        <ul class="tutorial-list">
+          <li>方向键 / WASD 控制蛇移动</li>
+          <li>移动端：在画面上滑动控制方向</li>
+          <li>吃下橙色箱子得分并累加连击</li>
+          <li>3 连击进入 FRENZY 狂暴模式</li>
+          <li>FRENZY 期间分数翻倍、蛇身发红</li>
+          <li>吃下道具：加速 / 护盾 / 炸弹 / 冰封</li>
+          <li>撞墙或撞到自己 = 游戏结束</li>
+        </ul>
+        <button id="btn-tutorial-close" class="btn btn-primary" type="button">知道了</button>
+      </div>
+    </div>
+
+    <!-- 结算覆盖层 -->
+    <div id="overlay-over" class="overlay" hidden>
+      <div class="panel">
+        <h2 class="panel-title">游戏结束</h2>
+        <p id="over-score" class="over-score">0</p>
+        <p id="over-best" class="over-best"></p>
+        <div id="over-stats" class="over-stats"></div>
+        <button id="btn-again" class="btn btn-primary" type="button">再来一局</button>
+      </div>
+    </div>
   </div>
+
   <script type="module" src="src/main.js"></script>
 </body>
 </html>

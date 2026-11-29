@@ -1,153 +1,317 @@
+/* ============================================================
+   Angry Snake 3D · 全局样式
+   全屏深色背景 + HUD 绝对定位（不遮挡 canvas 中心）+ 移动端适配
+   ============================================================ */
+
 :root {
-  --bg-deep: #0b1026;
-  --bg-star: #1a2350;
-  --bg-star-bright: #2c3a75;
-  --panel-bg: rgba(13, 19, 45, 0.85);
-  --panel-border: rgba(120, 150, 255, 0.25);
-  --text-main: #e8ecff;
-  --text-dim: #9aa7d0;
-  --accent-start: #3d7bff;
-  --accent-end: #6a5bff;
-  --stage-bg: #0d1330;
-  --stage-border: rgba(120, 150, 255, 0.35);
-  --shadow-stage: 0 12px 40px rgba(0, 0, 0, 0.6);
-  --radius-stage: 16px;
-  --kbd-bg: #1c2650;
-  --kbd-border: #3a4a8a;
+  --bg: #0b1020;
+  --panel: rgba(15, 23, 42, 0.92);
+  --border: rgba(148, 163, 184, 0.2);
+  --text: #e2e8f0;
+  --text-dim: #94a3b8;
+  --accent: #f59e0b;
+  --accent-hot: #ef4444;
 }
 
 * {
-  box-sizing: border-box;
   margin: 0;
   padding: 0;
+  box-sizing: border-box;
 }
 
+html,
 body {
-  min-height: 100vh;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+
+#game-root {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* 主画布：撑满全屏，深色径向渐变背景 */
+#game {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: radial-gradient(circle at 50% 42%, #14203a 0%, #0b1020 72%);
+}
+
+/* ---------------- HUD ---------------- */
+.hud {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  color: var(--text-main);
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-  background: radial-gradient(ellipse at 30% 20%, var(--bg-star) 0%, transparent 55%),
-    radial-gradient(ellipse at 75% 80%, var(--bg-star-bright) 0%, transparent 50%),
-    var(--bg-deep);
+  pointer-events: none; /* 不遮挡 canvas 交互 */
+  z-index: 10;
 }
 
-header {
-  padding: 24px 16px 12px;
+.hud[hidden] {
+  display: none;
+}
+
+.hud-top {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.hud-stat {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 14px;
+  min-width: 92px;
+  text-align: center;
+  backdrop-filter: blur(4px);
+}
+
+.hud-label {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--text-dim);
+  text-transform: uppercase;
+}
+
+.hud-value {
+  display: block;
+  font-size: 22px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+#hud-chain.pulse {
+  animation: hud-pulse 0.3s ease-out;
+}
+
+/* FRENZY 倒计时条 */
+.hud-frenzy {
+  margin-top: 10px;
+  width: min(320px, 62vw);
   text-align: center;
 }
 
-header h1 {
-  font-size: 1.9rem;
+.hud-frenzy[hidden] {
+  display: none;
+}
+
+.hud-frenzy-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-hot);
+  text-shadow: 0 0 10px rgba(239, 68, 68, 0.8);
+  margin-bottom: 4px;
   letter-spacing: 0.06em;
-  text-shadow: 0 0 18px rgba(120, 150, 255, 0.5);
 }
 
-header p {
-  margin-top: 6px;
-  color: var(--text-dim);
-  font-size: 0.95rem;
-}
-
-.hud {
-  display: flex;
-  gap: 24px;
-  padding: 10px 20px;
-  margin-bottom: 16px;
-  background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
-  border-radius: 12px;
-  font-size: 1.05rem;
-}
-
-.hud span {
-  color: var(--text-dim);
-}
-
-.hud strong {
-  color: var(--accent-start);
-  margin-left: 8px;
-}
-
-#stage {
-  position: relative;
-  width: min(90vw, 520px);
-  border-radius: var(--radius-stage);
+.hud-frenzy-track {
+  height: 8px;
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 999px;
   overflow: hidden;
-  background: var(--stage-bg);
-  border: 1px solid var(--stage-border);
-  box-shadow: var(--shadow-stage);
 }
 
-canvas {
-  display: block;
+.hud-frenzy-bar {
+  height: 100%;
   width: 100%;
-  height: auto;
+  background: linear-gradient(90deg, #f97316, #ef4444);
+  transform-origin: left center;
+  transform: scaleX(1);
 }
 
+/* ---------------- 覆盖层 ---------------- */
 .overlay {
   position: absolute;
   inset: 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
-  padding: 24px;
-  text-align: center;
-  background: rgba(8, 12, 30, 0.82);
-  backdrop-filter: blur(4px);
-  border-radius: var(--radius-stage);
-  z-index: 10;
+  background: rgba(6, 10, 20, 0.72);
+  backdrop-filter: blur(6px);
+  z-index: 20;
 }
 
-.overlay h2 {
-  font-size: 1.6rem;
-  text-shadow: 0 0 14px rgba(120, 150, 255, 0.5);
-}
-
-.overlay p {
-  color: var(--text-dim);
-  line-height: 1.6;
-}
-
-.overlay.hidden {
+.overlay[hidden] {
   display: none;
 }
 
-button {
-  padding: 12px 28px;
-  font-size: 1.05rem;
-  font-weight: 600;
-  color: #fff;
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 32px 40px;
+  max-width: 420px;
+  width: calc(100% - 48px);
+  text-align: center;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.panel-title {
+  font-size: 24px;
+  font-weight: 800;
+  margin-bottom: 8px;
+}
+
+.game-title {
+  font-size: 36px;
+  font-weight: 900;
+  margin-bottom: 6px;
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.game-subtitle {
+  color: var(--text-dim);
+  font-size: 14px;
+  margin-bottom: 24px;
+}
+
+.btn {
+  display: block;
+  width: 100%;
+  padding: 14px;
   border: none;
   border-radius: 10px;
+  font-size: 16px;
+  font-weight: 700;
   cursor: pointer;
-  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
-  box-shadow: 0 6px 18px rgba(61, 123, 255, 0.4);
-  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+  margin-top: 12px;
+  transition: transform 0.08s ease, filter 0.12s ease;
 }
 
-button:hover {
-  transform: translateY(-2px);
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn-primary {
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+  color: #fff;
+}
+
+.btn-primary:hover {
   filter: brightness(1.1);
-  box-shadow: 0 8px 22px rgba(61, 123, 255, 0.55);
 }
 
-button:active {
-  transform: translateY(0);
+.btn-ghost {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text);
+  border: 1px solid rgba(148, 163, 184, 0.3);
 }
 
-kbd {
-  display: inline-block;
-  padding: 3px 8px;
-  font-family: inherit;
-  font-size: 0.85rem;
-  color: var(--text-main);
-  background: var(--kbd-bg);
-  border: 1px solid var(--kbd-border);
-  border-bottom-width: 3px;
-  border-radius: 6px;
+.btn-ghost:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+/* 教程列表 */
+.tutorial-list {
+  text-align: left;
+  margin: 16px 0;
+  padding-left: 20px;
+  color: var(--text-dim);
+  line-height: 1.9;
+  font-size: 14px;
+}
+
+.tutorial-list li {
+  margin: 4px 0;
+}
+
+/* 结算面板 */
+.over-score {
+  font-size: 56px;
+  font-weight: 900;
+  color: var(--accent);
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.over-best {
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+
+.over-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 16px 0;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+/* ---------------- 动画 ---------------- */
+@keyframes hud-pulse {
+  0% {
+    transform: scale(1);
+    color: var(--accent);
+  }
+  50% {
+    transform: scale(1.35);
+    color: var(--accent-hot);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* ---------------- 移动端适配 ---------------- */
+@media (max-width: 640px) {
+  .hud {
+    padding: 8px 10px;
+  }
+
+  .hud-stat {
+    min-width: 66px;
+    padding: 4px 8px;
+  }
+
+  .hud-value {
+    font-size: 16px;
+  }
+
+  .hud-label {
+    font-size: 8px;
+  }
+
+  .hud-frenzy {
+    width: min(260px, 70vw);
+    margin-top: 8px;
+  }
+
+  .panel {
+    padding: 24px 20px;
+    width: calc(100% - 32px);
+  }
+
+  .game-title {
+    font-size: 28px;
+  }
+
+  .over-score {
+    font-size: 40px;
+  }
 }

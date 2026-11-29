@@ -1,10 +1,20 @@
 {
   "name": "snake-3d-frenzy",
-  "version": "2.0.0",
+  "version": "0.1.0",
+  "description": "Angry Snake 3D · 3D 等距贪吃蛇吃箱子游戏（FRENZY 狂暴模式）",
   "type": "module",
+  "private": true,
   "scripts": {
-    "start": "python3 -m http.server 8000",
-    "test": "node --test test/engine.test.mjs"
+    "test": "node --test",
+    "start": "python3 -m http.server 8080",
+    "serve": "npx serve ."
   },
+  "keywords": [
+    "snake",
+    "game",
+    "isometric",
+    "canvas",
+    "frenzy"
+  ],
   "license": "MIT"
 }

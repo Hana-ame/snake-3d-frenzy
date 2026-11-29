@@ -1,50 +1,98 @@
-// 粒子系统：Particle + ParticleSystem，支持爆炸/狂暴火焰/死亡特效（对象池复用）
-export class Particle {
-  constructor(x, y, vx, vy, life, color, size) {
-    this.x = x; this.y = y; this.vx = vx; this.vy = vy; this.life = life; this.maxLife = life; this.color = color; this.size = size;
-  }
-}
+/**
+ * src/particle.js
+ * ----------------------------------------------------------------
+ * 粒子系统（纯 canvas 2D 绘制）。
+ *
+ * 导出符号：
+ *   createParticles() → { spawn(x, y, type), update(dt), draw(ctx) }
+ *
+ * type：
+ *   'eat'    → 吃箱子爆散（橙黄）
+ *   'dust'   → 撞击/死亡尘土（灰）
+ *   'frenzy' → FRENZY 火花（红橙上飘）
+ *
+ * dt 单位为秒。
+ * ----------------------------------------------------------------
+ */
 
-export class ParticleSystem {
-  constructor() {
-    this.particles = []; this.pool = []; this.fx = 0; this.fy = 0; // fx/fy = 特效锚点（蛇头/中心）
-  }
-  spawn(o) {
-    const p = this.pool.pop() || new Particle(0, 0, 0, 0, 0, '#fff', 0);
-    Object.assign(p, o, { maxLife: o.life }); this.particles.push(p);
-  }
-  update(dt) {
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life -= dt;
-      if (p.life <= 0) { this.pool.push(p); this.particles.splice(i, 1); continue; }
-      p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.96; p.vy *= 0.96;
+const TYPES = {
+  eat: {
+    count: 16,
+    colors: ['#f59e0b', '#fbbf24', '#f97316', '#fff7ed'],
+    speed: [40, 170],
+    life: [0.4, 0.8],
+    size: [2, 5],
+    gravity: 90,
+  },
+  dust: {
+    count: 10,
+    colors: ['#94a3b8', '#64748b', '#cbd5e1'],
+    speed: [20, 90],
+    life: [0.3, 0.6],
+    size: [2, 4],
+    gravity: 30,
+  },
+  frenzy: {
+    count: 22,
+    colors: ['#ef4444', '#f97316', '#fbbf24', '#fecaca'],
+    speed: [80, 260],
+    life: [0.3, 0.7],
+    size: [1.5, 3.5],
+    gravity: -30,
+  },
+};
+
+export function createParticles() {
+  let particles = [];
+
+  function spawn(x, y, type = 'eat') {
+    const cfg = TYPES[type] || TYPES.eat;
+    const n = cfg.count;
+    for (let i = 0; i < n; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const sp = cfg.speed[0] + Math.random() * (cfg.speed[1] - cfg.speed[0]);
+      const life = cfg.life[0] + Math.random() * (cfg.life[1] - cfg.life[0]);
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp - cfg.gravity * 0.08,
+        life,
+        maxLife: life,
+        size: cfg.size[0] + Math.random() * (cfg.size[1] - cfg.size[0]),
+        color: cfg.colors[Math.floor(Math.random() * cfg.colors.length)],
+        gravity: cfg.gravity,
+      });
     }
   }
-  draw(ctx) {
-    for (const p of this.particles) {
-      const t = p.life / p.maxLife;
-      ctx.globalAlpha = t; ctx.fillStyle = p.color; ctx.beginPath();
-      ctx.arc(p.x, p.y, Math.max(0.1, p.size * t), 0, Math.PI * 2); ctx.fill();
+
+  function update(dt) {
+    for (const p of particles) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+      p.life -= dt;
+    }
+    particles = particles.filter((p) => p.life > 0);
+  }
+
+  function draw(ctx) {
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
-  spawnBurst(x, y, color, count) {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2, s = 80 + Math.random() * 180;
-      this.spawn({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.4 + Math.random() * 0.6, color, size: 2 + Math.random() * 5 });
-    }
-  }
-  spawnFrenzy() {
-    for (let i = 0; i < 14; i++) {
-      const a = Math.random() * Math.PI * 2, r = Math.random() * 8;
-      this.spawn({ x: this.fx + Math.cos(a) * r, y: this.fy + Math.sin(a) * r, vx: (Math.random() - 0.5) * 40, vy: -60 - Math.random() * 120, life: 0.3 + Math.random() * 0.4, color: Math.random() < 0.5 ? '#ff6a00' : '#ffd23f', size: 3 + Math.random() * 4 });
-    }
-  }
-  spawnDeath() {
-    for (let i = 0; i < 40; i++) {
-      const a = Math.random() * Math.PI * 2, s = 100 + Math.random() * 260;
-      this.spawn({ x: this.fx, y: this.fy, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6 + Math.random() * 0.8, color: i % 3 === 0 ? '#ffffff' : '#ff3b30', size: 2 + Math.random() * 6 });
-    }
-  }
+
+  return {
+    spawn,
+    update,
+    draw,
+    get count() {
+      return particles.length;
+    },
+  };
 }

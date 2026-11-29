@@ -1,356 +1,332 @@
-// main.js — Snake game entry point
-// Orchestrates DOM, input (keyboard + touch + virtual buttons), rendering,
-// the requestAnimationFrame loop, three overlays, localStorage high score,
-// and audio. Game logic lives in engine.js, sound in audio.js.
+/**
+ * src/main.js
+ * ----------------------------------------------------------------
+ * 唯一入口：组装 config/engine/iso/render/audio/particle/screenfx/powerup/stats。
+ *
+ * 职责：
+ *   - canvas 尺寸自适应（DPR 处理，由 renderer 完成）
+ *   - requestAnimationFrame 主循环（固定 tick + 蛇头插值）
+ *   - 键盘（方向键 + WASD）与触摸滑动控制、暂停（P/Space）
+ *   - 状态机：start → playing → dead（对应 overlay-start/overlay-tutorial/overlay-over）
+ *   - HUD 更新（hud-score/hud-best/hud-chain/hud-frenzy/hud-frenzy-bar，scaleX 倒计时）
+ *   - 音效/粒子/屏幕特效/道具/统计接线
+ * ----------------------------------------------------------------
+ */
 
-import { setDir } from './engine.js';
-import { initAudio, playEat, playFrenzy, playOver } from './audio.js';
+import CONFIG from './config.js';
+import { createGame, step, setDir, isCollision } from './engine.js';
+import { gridToScreen } from './iso.js';
+import { createRenderer } from './render.js';
+import { createAudio } from './audio.js';
+import { createParticles } from './particle.js';
+import { createScreenFx } from './screenfx.js';
+import { createPowerups } from './powerup.js';
+import { createStats } from './stats.js';
 
-// ---------------------------------------------------------------------------
-// DOM refs
-// ---------------------------------------------------------------------------
-const canvas = document.getElementById('game');
+/* ---------------- DOM 引用（id 与 index.html 严格一致） ---------------- */
+const $ = (id) => document.getElementById(id);
+
+const canvas = $('game');
+const hud = $('hud');
+const hudScore = $('hud-score');
+const hudBest = $('hud-best');
+const hudChain = $('hud-chain');
+const hudFrenzy = $('hud-frenzy');
+const hudFrenzyBar = $('hud-frenzy-bar');
+const overlayStart = $('overlay-start');
+const overlayTutorial = $('overlay-tutorial');
+const overlayOver = $('overlay-over');
+const overScore = $('over-score');
+const overBest = $('over-best');
+const overStats = $('over-stats');
+
 const ctx = canvas.getContext('2d');
-const overlayStart = document.getElementById('overlay-start');
-const overlayPause = document.getElementById('overlay-pause');
-const overlayOver = document.getElementById('overlay-over');
-const scoreEl = document.getElementById('score');
-const bestEl = document.getElementById('best');
-const finalScoreEl = document.getElementById('final-score');
 
-// ---------------------------------------------------------------------------
-// Constants / config
-// ---------------------------------------------------------------------------
-const COLS = 20;
-const ROWS = 20;
-const CELL = canvas.width / COLS;
-const STEP_MS = 120; // base tick per move
+/* ---------------- 系统装配 ---------------- */
+const renderer = createRenderer(canvas, CONFIG);
+const audio = createAudio();
+const particles = createParticles();
+const screenfx = createScreenFx();
+const powerups = createPowerups(CONFIG);
+const stats = createStats();
+stats.load();
 
-// ---------------------------------------------------------------------------
-// High score (localStorage)
-// ---------------------------------------------------------------------------
-const BEST_KEY = 'snake-best';
-function loadBest() {
-  try {
-    return parseInt(localStorage.getItem(BEST_KEY), 10) || 0;
-  } catch (e) {
-    return 0;
-  }
-}
-function saveBest(score) {
-  try {
-    localStorage.setItem(BEST_KEY, String(score));
-  } catch (e) {
-    /* storage unavailable */
-  }
-}
+/* ---------------- 运行时状态 ---------------- */
+let state = null;      // 当前游戏状态（引擎）
+let prevState = null;  // 上一 tick 状态（用于插值）
+let renderState = null; // 插值后交给渲染器的状态
+let phase = 'start';   // start | playing | dead
+let paused = false;
+let gameNow = 0;       // 游戏内时钟（ms，驱动 FRENZY/道具时限）
+let acc = 0;           // tick 累加器
+let lastChain = 0;
+let lastAnim = 0;
+let animMs = 0;
+let raf = 0;
 
-// ---------------------------------------------------------------------------
-// Game state object (passed to engine's setDir)
-// ---------------------------------------------------------------------------
-const g = {
-  cols: COLS,
-  rows: ROWS,
-  snake: [],
-  dir: { x: 1, y: 0 },
-  nextDir: { x: 1, y: 0 },
-  food: { x: 0, y: 0 },
-  score: 0,
-  best: loadBest(),
-  running: false,
-  paused: false,
-  over: false,
-  frenzy: false,
-  started: false,
+/* ---------------- 工具 ---------------- */
+const show = (el) => {
+  el.hidden = false;
+};
+const hide = (el) => {
+  el.hidden = true;
 };
 
-// ---------------------------------------------------------------------------
-// Audio helpers
-// ---------------------------------------------------------------------------
-let audioReady = false;
-function ensureAudio() {
-  if (audioReady) return;
-  initAudio();
-  audioReady = true;
+/** 网格坐标 → 屏幕像素（与 renderer 的 origin 计算保持一致） */
+function cellToScreen(cell) {
+  const W = canvas.clientWidth || window.innerWidth;
+  const H = canvas.clientHeight || window.innerHeight;
+  const c = gridToScreen(CONFIG.GRID / 2, CONFIG.GRID / 2, CONFIG);
+  const ox = W / 2 - c.sx;
+  const oy = H / 2 - c.sy;
+  const p = gridToScreen(cell.x + 0.5, cell.y + 0.5, CONFIG);
+  return { x: ox + p.sx, y: oy + p.sy };
 }
 
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
-function draw() {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-  // board
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // food
-  ctx.fillStyle = g.frenzy ? '#f43f5e' : '#22c55e';
-  ctx.fillRect(
-    g.food.x * CELL + 2,
-    g.food.y * CELL + 2,
-    CELL - 4,
-    CELL - 4
-  );
-
-  // snake
-  g.snake.forEach((seg, i) => {
-    const head = i === 0;
-    ctx.fillStyle = head ? '#38bdf8' : '#0284c7';
-    ctx.fillRect(seg.x * CELL + 1, seg.y * CELL + 1, CELL - 2, CELL - 2);
+/** 线性插值蛇身，制造平滑移动 */
+function interpState(prev, cur, t) {
+  if (!prev || prev === cur || !cur.alive) return cur;
+  const snake = cur.snake.map((seg, i) => {
+    const p = prev.snake[i] || seg;
+    return { x: p.x + (seg.x - p.x) * t, y: p.y + (seg.y - p.y) * t };
   });
+  return { ...cur, snake };
 }
 
-// ---------------------------------------------------------------------------
-// Game flow (uses engine module + audio module)
-// ---------------------------------------------------------------------------
-function resetGame() {
-  g.snake = [
-    { x: Math.floor(COLS / 2), y: Math.floor(ROWS / 2) },
-    { x: Math.floor(COLS / 2) - 1, y: Math.floor(ROWS / 2) },
-    { x: Math.floor(COLS / 2) - 2, y: Math.floor(ROWS / 2) },
-  ];
-  g.dir = { x: 1, y: 0 };
-  g.nextDir = { x: 1, y: 0 };
-  g.score = 0;
-  g.frenzy = false;
-  g.over = false;
-  g.paused = false;
-  placeFood();
-  updateHud();
+/* ---------------- 事件分发（音效/粒子/屏幕特效） ---------------- */
+function dispatchEvents(s) {
+  const head = s.snake[0];
+  for (const ev of s.events) {
+    if (ev === 'eat') {
+      const p = cellToScreen(head);
+      audio.play('box');
+      particles.spawn(p.x, p.y, 'eat');
+      if (s.chain >= 2) audio.play('eat'); // 连击升级音
+    } else if (ev === 'frenzy') {
+      const p = cellToScreen(head);
+      audio.play('frenzy');
+      screenfx.trigger('flash');
+      particles.spawn(p.x, p.y, 'frenzy');
+    } else if (ev === 'over') {
+      const p = cellToScreen(head);
+      audio.play('death');
+      screenfx.trigger('slowmo');
+      screenfx.trigger('shake');
+      particles.spawn(p.x, p.y, 'dust');
+    } else if (ev === 'powerup:BOMB' || ev === 'powerup:SPEED' || ev === 'powerup:SHIELD' || ev === 'powerup:ICE') {
+      const p = cellToScreen(head);
+      audio.play('powerup');
+      particles.spawn(p.x, p.y, 'eat');
+      if (ev === 'powerup:BOMB') screenfx.trigger('bomb');
+    } else if (ev === 'shield-hit') {
+      const p = cellToScreen(head);
+      audio.play('ui');
+      screenfx.trigger('shake');
+      particles.spawn(p.x, p.y, 'dust');
+    }
+  }
+  return { ...s, events: [] };
 }
 
-function placeFood() {
-  let fx, fy;
-  do {
-    fx = Math.floor(Math.random() * COLS);
-    fy = Math.floor(Math.random() * ROWS);
-  } while (g.snake.some((s) => s.x === fx && s.y === fy));
-  g.food = { x: fx, y: fy };
-}
-
+/* ---------------- HUD ---------------- */
 function updateHud() {
-  if (scoreEl) scoreEl.textContent = String(g.score);
-  if (bestEl) bestEl.textContent = String(g.best);
-}
+  hudScore.textContent = String(state.score);
+  hudBest.textContent = String(stats.best);
+  hudChain.textContent = String(state.chain);
 
-function setDirSafe(d) {
-  // ignore reverse / same direction
-  if (d.x === -g.dir.x && d.y === -g.dir.y) return;
-  if (d.x === g.dir.x && d.y === g.dir.y) return;
-  setDir(g, d); // engine applies the pending direction
-}
-
-// one engine tick: called on a fixed schedule inside the rAF loop
-let lastStep = 0;
-function tick(now) {
-  if (now - lastStep < STEP_MS) return;
-  lastStep = now;
-
-  // advance direction
-  g.dir = g.nextDir;
-
-  // compute new head
-  const head = g.snake[0];
-  const nx = head.x + g.dir.x;
-  const ny = head.y + g.dir.y;
-
-  // wall / self collision
-  const hitWall = nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS;
-  const hitSelf = g.snake.some((s, i) => {
-    if (i === 0) return false; // tail will move unless growing
-    return s.x === nx && s.y === ny;
-  });
-
-  if (hitWall || hitSelf) {
-    g.over = true;
-    g.running = false;
-    if (g.score > g.best) {
-      g.best = g.score;
-      saveBest(g.best);
+  if (state.chain !== lastChain) {
+    if (state.chain > 0) {
+      hudChain.classList.remove('pulse');
+      void hudChain.offsetWidth; // 重启动画
+      hudChain.classList.add('pulse');
     }
-    if (finalScoreEl) finalScoreEl.textContent = String(g.score);
-    playOver();
-    showOverlay(overlayOver);
-    return;
+    lastChain = state.chain;
   }
 
-  // move
-  const ate = nx === g.food.x && ny === g.food.y;
-  g.snake.unshift({ x: nx, y: ny });
-  if (ate) {
-    g.score += 10;
-    playEat();
-    if (g.score >= 50 && !g.frenzy) {
-      g.frenzy = true;
-      playFrenzy();
-    }
-    placeFood();
-  } else {
-    g.snake.pop();
+  const frenzyActive = state.frenzyUntil > state.now;
+  hudFrenzy.hidden = !frenzyActive;
+  if (frenzyActive) {
+    const remain = Math.max(0, state.frenzyUntil - state.now);
+    const frac = Math.min(1, remain / CONFIG.FRENZY.DURATION);
+    hudFrenzyBar.style.transform = `scaleX(${frac})`;
   }
-
-  updateHud();
 }
 
-// ---------------------------------------------------------------------------
-// rAF loop
-// ---------------------------------------------------------------------------
-function loop(now) {
-  if (g.running && !g.paused) tick(now);
-  draw();
-  requestAnimationFrame(loop);
-}
-
-// ---------------------------------------------------------------------------
-// Overlays
-// ---------------------------------------------------------------------------
-function showOverlay(el) {
-  [overlayStart, overlayPause, overlayOver].forEach((o) => {
-    if (o) o.classList.add('hidden');
-  });
-  if (el) el.classList.remove('hidden');
-}
-
+/* ---------------- 状态机：start → playing → dead ---------------- */
 function startGame() {
-  ensureAudio();
-  resetGame();
-  g.running = true;
-  g.started = true;
-  lastStep = performance.now();
-  showOverlay(null);
+  state = createGame(CONFIG);
+  prevState = state;
+  renderState = state;
+  gameNow = 0;
+  acc = 0;
+  lastChain = 0;
+  paused = false;
+  phase = 'playing';
+  hide(overlayStart);
+  hide(overlayOver);
+  hide(overlayTutorial);
+  hud.hidden = false;
+  stats.load();
+  renderer.resize();
+  updateHud();
+  audio.play('ui');
 }
 
-function togglePause() {
-  if (!g.running) return;
-  g.paused = !g.paused;
-  showOverlay(g.paused ? overlayPause : null);
+function endGame() {
+  phase = 'dead';
+  stats.record(state);
+  stats.save();
+  overScore.textContent = String(state.score);
+  overBest.textContent = `最高分：${stats.best}`;
+  overStats.innerHTML = [
+    `吃箱 ${state.stats.eaten}`,
+    `最大连击 ${state.stats.maxChain}`,
+    `狂暴次数 ${state.stats.frenzyCount}`,
+    `存活 ${(state.stats.survivalTime / 1000).toFixed(1)}s`,
+  ]
+    .map((v) => `<span>${v}</span>`)
+    .join('');
+  setTimeout(() => {
+    if (phase === 'dead') show(overlayOver);
+  }, 700);
 }
 
-// ---------------------------------------------------------------------------
-// Keyboard input
-// ---------------------------------------------------------------------------
-const KEY_DIRS = {
-  ArrowUp: { x: 0, y: -1 },
-  ArrowDown: { x: 0, y: 1 },
-  ArrowLeft: { x: -1, y: 0 },
-  ArrowRight: { x: 1, y: 0 },
-  w: { x: 0, y: -1 },
-  s: { x: 0, y: 1 },
-  a: { x: -1, y: 0 },
-  d: { x: 1, y: 0 },
+/* ---------------- 主循环（固定 tick + 插值 + 慢动作） ---------------- */
+function loop(now) {
+  raf = requestAnimationFrame(loop);
+  const dt = Math.min(50, now - lastAnim);
+  lastAnim = now;
+  animMs += dt;
+
+  const ts = screenfx.update(dt / 1000);
+
+  if (phase === 'playing' && !paused) {
+    acc += dt * ts; // slowmo 时间缩放
+    let guard = 0;
+    while (acc >= state.tickMs && state.alive && guard < 4) {
+      acc -= state.tickMs;
+      prevState = state;
+      gameNow += state.tickMs;
+      state = step(state, { now: gameNow });
+      state = powerups.maybeSpawn(state); // 道具掉落
+      state = dispatchEvents(state);
+      guard += 1;
+      if (!state.alive) {
+        endGame();
+        break;
+      }
+    }
+
+    const t = state.alive ? Math.min(1, acc / state.tickMs) : 0;
+    renderState = state.alive ? interpState(prevState, state, t) : state;
+  } else {
+    renderState = state;
+  }
+
+  // 同步屏幕特效到渲染器（震动/闪白由 renderer 绘制）
+  renderer.setFx({
+    shake: screenfx.shake,
+    flash: screenfx.flash,
+    flashColor: screenfx.color,
+  });
+
+  renderer.draw(renderState, animMs);
+  particles.update(dt / 1000);
+  particles.draw(ctx);
+  if (phase === 'playing') updateHud();
+}
+
+/* ---------------- 键盘（方向键 + WASD，P/Space 暂停） ---------------- */
+const KEYMAP = {
+  ArrowUp: 'up',
+  KeyW: 'up',
+  ArrowDown: 'down',
+  KeyS: 'down',
+  ArrowLeft: 'left',
+  KeyA: 'left',
+  ArrowRight: 'right',
+  KeyD: 'right',
 };
 
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    if (!g.running) startGame();
-    else togglePause();
-    return;
-  }
-  if (e.key === ' ' || e.key === 'Escape') {
-    togglePause();
-    return;
-  }
-  const d = KEY_DIRS[e.key] || KEY_DIRS[e.key.toLowerCase()];
-  if (d) {
+window.addEventListener('keydown', (e) => {
+  if (KEYMAP[e.code]) {
     e.preventDefault();
-    setDirSafe(d);
+    if (phase === 'playing' && !paused) state = setDir(state, KEYMAP[e.code]);
+  } else if (e.code === 'Space' || e.code === 'KeyP') {
+    e.preventDefault();
+    if (phase === 'playing') {
+      paused = !paused;
+      audio.play('ui');
+    }
   }
 });
 
-// ---------------------------------------------------------------------------
-// Touch controls (NEW) — swipe on the board
-// ---------------------------------------------------------------------------
-let touchStartX = 0;
-let touchStartY = 0;
-const SWIPE_THRESHOLD = 24; // px before a swipe is registered
-
-canvas.addEventListener('touchstart', (e) => {
-  e.preventDefault();
-  const t = e.changedTouches[0];
-  touchStartX = t.clientX;
-  touchStartY = t.clientY;
-}, { passive: false });
-
-canvas.addEventListener('touchend', (e) => {
-  e.preventDefault();
-  const t = e.changedTouches[0];
-  const dx = t.clientX - touchStartX;
-  const dy = t.clientY - touchStartY;
-
-  if (Math.abs(dx) < SWIPE_THRESHOLD && Math.abs(dy) < SWIPE_THRESHOLD) {
-    return; // tap, not a swipe
-  }
-
-  // dominant axis decides the direction
-  let d;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    d = { x: dx > 0 ? 1 : -1, y: 0 };
-  } else {
-    d = { x: 0, y: dy > 0 ? 1 : -1 };
-  }
-  setDirSafe(d);
-}, { passive: false });
-
-// ---------------------------------------------------------------------------
-// Virtual direction buttons (NEW) — 4 buttons, up/down/left/right
-// ---------------------------------------------------------------------------
-const dPad = document.createElement('div');
-dPad.className = 'dpad';
-
-function makeBtn(label, dir, aria) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.textContent = label;
-  btn.setAttribute('aria-label', aria);
-  btn.addEventListener('click', () => {
-    ensureAudio();
-    if (!g.running) startGame();
-    setDirSafe(dir);
-  });
-  return btn;
-}
-
-const btnUp = makeBtn('↑', { x: 0, y: -1 }, 'Up');
-const btnDown = makeBtn('↓', { x: 0, y: 1 }, 'Down');
-const btnLeft = makeBtn('←', { x: -1, y: 0 }, 'Left');
-const btnRight = makeBtn('→', { x: 1, y: 0 }, 'Right');
-
-const rowTop = document.createElement('div');
-rowTop.className = 'dpad-row';
-rowTop.appendChild(btnUp);
-
-const rowMid = document.createElement('div');
-rowMid.className = 'dpad-row';
-rowMid.appendChild(btnLeft);
-rowMid.appendChild(btnRight);
-
-const rowBottom = document.createElement('div');
-rowBottom.className = 'dpad-row';
-rowBottom.appendChild(btnDown);
-
-dPad.appendChild(rowTop);
-dPad.appendChild(rowMid);
-dPad.appendChild(rowBottom);
-
-document.body.appendChild(dPad);
-
-// ---------------------------------------------------------------------------
-// Wire overlay buttons
-// ---------------------------------------------------------------------------
-document.querySelectorAll('[data-action]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    ensureAudio();
-    const action = btn.getAttribute('data-action');
-    if (action === 'start') startGame();
-    else if (action === 'pause') togglePause();
-    else if (action === 'restart') startGame();
-  });
+/* ---------------- 触摸滑动控制 ---------------- */
+let touchStart = null;
+canvas.addEventListener(
+  'touchstart',
+  (e) => {
+    touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  },
+  { passive: true },
+);
+canvas.addEventListener(
+  'touchmove',
+  (e) => {
+    e.preventDefault();
+    if (!touchStart) return;
+    const dx = e.touches[0].clientX - touchStart.x;
+    const dy = e.touches[0].clientY - touchStart.y;
+    if (Math.abs(dx) < 24 && Math.abs(dy) < 24) return;
+    const dir =
+      Math.abs(dx) > Math.abs(dy)
+        ? dx > 0
+          ? 'right'
+          : 'left'
+        : dy > 0
+          ? 'down'
+          : 'up';
+    if (phase === 'playing' && !paused) state = setDir(state, dir);
+    touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  },
+  { passive: false },
+);
+canvas.addEventListener('touchend', () => {
+  touchStart = null;
 });
 
-// ---------------------------------------------------------------------------
-// Boot
-// ---------------------------------------------------------------------------
+/* ---------------- 按钮绑定 ---------------- */
+$('btn-start').addEventListener('click', () => {
+  audio.play('ui');
+  startGame();
+});
+$('btn-again').addEventListener('click', () => {
+  audio.play('ui');
+  startGame();
+});
+$('btn-tutorial').addEventListener('click', () => {
+  audio.play('ui');
+  hide(overlayStart);
+  show(overlayTutorial);
+});
+$('btn-tutorial-close').addEventListener('click', () => {
+  audio.play('ui');
+  hide(overlayTutorial);
+  show(overlayStart);
+});
+
+/* ---------------- 启动（开始界面背后展示棋盘） ---------------- */
+state = createGame(CONFIG);
+prevState = state;
+renderState = state;
+renderer.setFx({ shake: 0, flash: 0, flashColor: '#ffffff' });
+renderer.resize();
 updateHud();
-showOverlay(overlayStart);
-requestAnimationFrame(loop);
+lastAnim = performance.now();
+raf = requestAnimationFrame(loop);
+
+/* 首次进入自动展示操作说明（设计模块 ⑫ tutorial.js） */
+if (shouldShowTutorial()) {
+  hide(overlayStart);
+  show(overlayTutorial);
+}
