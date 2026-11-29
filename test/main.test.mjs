@@ -190,31 +190,44 @@ test('main：引导按钮与关闭按钮切换 overlay', async () => {
   } finally { restore(); }
 });
 
-test('main：触摸滑动映射为方向（上/下/左/右）', async () => {
+/**
+ * 触摸处理在 mock 层的可验证边界：
+ * - main.js 不导出 state，mock 层无法断言「方向真的变了」；
+ * - 但可以断言 touchmove 确实调用 preventDefault（防页面滚动），
+ *   以及小位移不触发 preventDefault 之外的行为。
+ * 「方向真的生效」由 scripts/browser-touch-smoke.mjs 在真实 Chromium 里
+ * 用 canvas 像素反推蛇头位置验证（CDP），mock 做不到这一点。
+ */
+test('main：触摸滑动调用 preventDefault 且越界位移不抛错', async () => {
   const { listeners, restore } = await loadMain();
   try {
-    const el = { touches: [{ clientX: 100, clientY: 100 }] };
+    let preventDefaultCalls = 0;
     const fire = (type, touches) => listeners.game[type]({
-      touches, changedTouches: touches, preventDefault: () => {},
+      touches, changedTouches: touches, preventDefault: () => { preventDefaultCalls += 1; },
     });
 
-    // touchstart 记录起点
+    // touchstart 记录起点（不调用 preventDefault，passive）
     fire('touchstart', [{ clientX: 100, clientY: 100 }]);
-    assert.doesNotThrow(() => fire('touchmove', [{ clientX: 100, clientY: 60 }]), '上滑');
-    fire('touchend', []);
-    assert.doesNotThrow(() => {}, 'touchend 应清空 touchStart');
+    assert.equal(preventDefaultCalls, 0, 'touchstart 是 passive，不应 preventDefault');
 
-    // 各种方向 + 小位移（<24px 应忽略）
+    // touchmove 必须 preventDefault（否则手机上滑动会带动页面滚动）
+    fire('touchmove', [{ clientX: 100, clientY: 60 }]);
+    assert.equal(preventDefaultCalls, 1, 'touchmove 应调用 preventDefault 阻止页面滚动');
+    fire('touchend', []);
+
+    // 各方向 + 小位移：都不应抛错（方向效果见 CDP 测试）
     for (const [dx, dy] of [[0, -40], [0, 40], [-40, 0], [40, 0], [10, 10]]) {
       fire('touchstart', [{ clientX: 200, clientY: 200 }]);
       assert.doesNotThrow(() => fire('touchmove', [{ clientX: 200 + dx, clientY: 200 + dy }]));
       fire('touchend', []);
     }
 
-    // 无 touchStart 时 touchmove 直接 return，不应抛错
+    // 无 touchStart 时 touchmove 直接 return（但仍先 preventDefault）
+    const callsBefore = preventDefaultCalls;
     assert.doesNotThrow(() => listeners.game.touchmove({
-      touches: [{ clientX: 1, clientY: 1 }], preventDefault: () => {},
+      touches: [{ clientX: 1, clientY: 1 }], preventDefault: () => { preventDefaultCalls += 1; },
     }));
+    assert.equal(preventDefaultCalls, callsBefore + 1, '无 touchStart 时也应 preventDefault');
   } finally { restore(); }
 });
 

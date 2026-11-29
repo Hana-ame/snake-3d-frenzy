@@ -113,3 +113,8 @@ jobs:
           curl -sf http://127.0.0.1:9222/json/version > /dev/null
       - name: Browser play smoke test
         run: node scripts/browser-play-smoke.mjs http://127.0.0.1:9222 http://127.0.0.1:8080/index.html
+      # 触屏操控：mock 只能验证「不抛错」，验证不了「滑动真的改变方向」。
+      # 这里在真实 Chromium 派发真实 TouchEvent，再用 canvas 像素反推蛇头
+      # 位置是否朝预期方向移动 —— 这是 review-touch 节点长期缺的那一项。
+      - name: Browser touch smoke test
+        run: node scripts/browser-touch-smoke.mjs http://127.0.0.1:9222 http://127.0.0.1:8080/index.html
