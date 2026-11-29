@@ -41,12 +41,12 @@ const overScore = $('over-score');
 const overBest = $('over-best');
 const overStats = $('over-stats');
 
-const ctx = canvas.getContext('2d');
-
 /* ---------------- 系统装配 ---------------- */
 const renderer = createRenderer(canvas, CONFIG);
 const audio = createAudio();
 const particles = createParticles();
+// 粒子系统交给渲染器，使其在 shake 的 ctx.save/restore 范围内绘制（方案 B）
+renderer.setParticles(particles);
 const screenfx = createScreenFx();
 const powerups = createPowerups(CONFIG);
 const stats = createStats();
@@ -232,8 +232,7 @@ function loop(now) {
   });
 
   renderer.draw(renderState, animMs);
-  particles.update((dt * ts) / 1000); // 粒子也随 slowmo 缩放
-  particles.draw(ctx);
+  particles.update((dt * ts) / 1000); // 粒子也随 slowmo 缩放（绘制由 renderer 内部完成）
   if (phase === 'playing') updateHud(gameNow + acc);
 }
 

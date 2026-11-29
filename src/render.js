@@ -8,7 +8,7 @@
  *     draw(state?, anim?),      // 主渲染：清屏 + 地面网格 + 箱子 + 蛇 + 道具 + 粒子 + 屏幕特效挂载点
  *     resize(),                 // 响应视口/DPR
  *     setState(s),              // 更新当前 state（draw 默认取此）
- *     setParticles(arr),        // 粒子挂载点
+ *     setParticles(source),    // 粒子挂载点（接收有 draw(ctx) 的粒子系统对象）
  *     setFx(obj),               // 屏幕特效挂载点 {shake, flash, flashColor, timeScale}
  *     getState(),
  *     canvas,
@@ -38,8 +38,8 @@ export function createRenderer(canvas, cfg = CONFIG, stateArg = null) {
   let H = 0;
   let dpr = 1;
 
-  /** 粒子挂载点（数组，由外部粒子模块提供 {x,y,life,color,size}） */
-  let particles = [];
+  /** 粒子挂载点（粒子系统对象，需提供 draw(ctx) 方法） */
+  let particles = null;
   /** 屏幕特效挂载点 */
   let fx = { shake: 0, flash: 0, flashColor: '#ffffff', timeScale: 1 };
 
@@ -189,17 +189,11 @@ export function createRenderer(canvas, cfg = CONFIG, stateArg = null) {
     }
   }
 
-  /* ---------------- 粒子挂载点 ---------------- */
+  /* ---------------- 粒子挂载点（委托给外部粒子系统的 draw(ctx)） ---------------- */
   function drawParticles() {
-    for (const p of particles) {
-      if (!p || p.life <= 0) continue;
-      ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
-      ctx.fillStyle = p.color || '#ffffff';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size || 3, 0, Math.PI * 2);
-      ctx.fill();
+    if (particles && typeof particles.draw === 'function') {
+      particles.draw(ctx);
     }
-    ctx.globalAlpha = 1;
   }
 
   /* ---------------- 屏幕特效挂载点（FRENZY 泛红 / 闪白 / 慢动作暗角） ---------------- */
@@ -266,8 +260,8 @@ export function createRenderer(canvas, cfg = CONFIG, stateArg = null) {
     setState(s) {
       state = s;
     },
-    setParticles(arr) {
-      particles = arr || [];
+    setParticles(source) {
+      particles = source || null;
     },
     setFx(obj) {
       if (obj) fx = { ...fx, ...obj };
