@@ -571,3 +571,78 @@ flow-collide → flow-eat 原来画成两个独立阶段串联。实际上它们
 
 流程走向也核对：start→input→tick→move→collide→eat→render→tick（回流）成立，collide→over 是分支，over→start 是重开。
 
+
+## 第八轮：测试分支覆盖率补全（2026-11-30）
+
+前七轮都在核对「画布与代码是否一致」。本轮转向代码本身：测试是否真的覆盖了逻辑。
+
+### 起点：行覆盖 97.66%，分支覆盖只有 84.49%
+
+用 node --experimental-test-coverage 跑出基线。行覆盖看着很好，但分支覆盖差 13 个百分点 —— 说明代码基本都执行过，但 if/||/?: 的很多边从没走过。
+
+逐模块看，最刺眼的是 stats.js：
+
+| 文件 | 行覆盖 | 分支覆盖 | 未覆盖行 |
+|---|---|---|---|
+| audio.js | 78.41% | 84.21% | 24-28, 39-52 |
+| engine.js | 98.68% | 81.93% | 271-274 |
+| stats.js | 100% | **44.44%** | 无（行全覆盖，分支缺一半） |
+| screenfx.js | 93.83% | 81.25% | 30, 37-38, 40-41 |
+| tutorial.js | 93.33% | 87.50% | 26-27, 34-35 |
+
+### 两个典型缺口
+
+1. stats.js：3 个用例只测了「无 localStorage」与「正常 record」两条路径。
+   所有走通 localStorage 的路径（load 读到值、save 写入、损坏数据降级）全未测。
+   行覆盖 100% 是因为那些行都被「无 localStorage 的 catch 路径」执行过。
+
+2. audio.js 的 tone() 整个函数体从未执行（39-52 行）。
+   3 个用例只验证了 node 无 window 时 play() 安全 no-op，
+   真正驱动 oscillator 的代码一行没跑。
+
+### 补充的 9 个用例
+
+audio（3 个，mock AudioContext 驱动真实发声路径）
+  - play('eat') 真正驱动 oscillator：setFreq/start/stop + osc->gain->dest 连接
+  - 六个音效各自驱动振荡器；断言 box（双音）事件数 > ui（单音）
+  - 静音时不发声；未知音效名不抛错不发声
+
+stats（4 个，mock localStorage 覆盖真读写）
+  - load 读回最高分与历史
+  - load 对损坏数据降级：非法分数→0、非数组历史→[]、坏 JSON→catch 不崩
+  - save 真正写入（验证序列化内容含 score 与 cause）
+  - record 对 null 入参走默认值；分数不高于 best 不更新
+
+engine（2 个，覆盖道具分支）
+  - 吃 BOMB：验证加分公式 = boxCount*PER_BOX + POWERUP_SCORE(15)；
+    并确认「清场后立即 placeBox 补场」是设计行为（engine.js L299），不是 bug
+  - 吃 SPEED/ICE 写入 powerups 计时数组；SHIELD 置 shield=true
+
+### 结果
+
+| 指标 | 补测前 | 补测后 |
+|---|---|---|
+| 测试数 | 35 | **44** |
+| 行覆盖 | 97.66% | **99.30%** |
+| 分支覆盖 | 84.49% | **91.75%**（+7.26） |
+| 函数覆盖 | 97.54% | 96.95% |
+
+分模块：
+  audio.js   行 78.41→97.73 (+19.32)  分支 84.21→89.66 (+5.45)
+  engine.js  行 98.68→100   (+1.32)   分支 81.93→87.95 (+6.02)
+  stats.js   行 100（不变）            分支 44.44→96.88 (+52.44)
+
+### 剩余未覆盖项及原因
+
+- audio.js L26-27：ctx.state==='suspended' 时 resume 的 catch —— 需要构造
+  resume() 返回 rejected promise 的 mock，收益低。
+- screenfx.js L30/37-41：SHIELD/BOMB 等道具特效的 trigger 分支，
+  需构造对应游戏事件才能触发；本轮已覆盖 shake/death/frenzy/bomb/flash/slowmo
+  六个 trigger 名称中的大部分，剩余是组合状态。
+- tutorial.js L26-27/34-35：DOM 存在时 read/write 的异常分支。
+
+### 反思
+
+「行覆盖 100%」是个容易骗人的指标。stats.js 曾经行覆盖满分、
+分支只覆盖 44% —— 所有损坏数据的降级逻辑从未被验证过。
+新增功能时应当同时看分支覆盖率，而不只看行。
