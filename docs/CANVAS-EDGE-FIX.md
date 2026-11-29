@@ -516,3 +516,58 @@ fn-getdiff / fn-gettick / fn-spawnp / fn-applyp / fn-ptype / fn-initstats / fn-u
 架构图的 fn 层原来是一堆「凭印象写的依赖」。这批错漏的共同点：
 写的是模块名（iso）而不是函数名（gridToScreen）；
 写的是直觉上该依赖的常量而不是代码里真正引用的。
+
+## 第七轮：flow 节点流程描述核实（2026-11-30）
+
+第五、六轮核实了 arch 层 API 与 fn 层依赖。本轮核实 flow 层（8 个执行流程节点）—— 这是整个架构里最像流程图的部分，但只有 8 个节点、每节点一两行字，几乎全是关键词，缺具体语义。
+
+### 第一步：现有断言是否属实
+
+把 8 个节点 body 里的每一句拆成可验证断言，逐条对源码核实，12 条全部属实（flow-start 的 createGame、flow-tick 的 acc>=tickMs 与 guard<4、flow-render 的 setFx 在 draw 之前等）。
+
+结论：这层「说的对不对」没问题，问题是「说的太少」。
+
+### 第二步：补全遗漏的 7 个关键事实
+
+1. dt 上限 50ms：dt = Math.min(50, now - lastAnim)，防切标签页后暴走
+2. 每 tick 后调 powerups.maybeSpawn(state) —— 道具掉落发生在 loop 里，不在 step 里
+3. 每 tick 后调 dispatchEvents(state) —— 音效/粒子/特效统一在此分发
+4. 渲染用插值：renderState = interpState(prevState, state, t)，t = min(1, acc/tickMs)；死亡时不插值
+5. HUD 用 updateHud(gameNow + acc) —— 用累加器平滑，不是 state.now
+6. 游戏结束走 endGame()，由 loop 在 step 返回 !alive 时调用，非 step 内部
+7. endGame 延迟 700ms 才显示 over overlay
+
+### 第三步：补全后 8 个节点的写法
+
+改成「函数签名 + 文件行号 + 分步说明 + 关键常量」。例如 flow-tick：
+
+    loop(now) 内的时间累加（main.js L195-218）
+    1. dt = Math.min(50, now - lastAnim)  ← 上限 50ms 防切标签页后暴走
+    2. ts = screenfx.update(dt/1000)      ← slowmo 时间缩放
+    3. animMs += dt * ts                  ← 渲染动画相位同步缩放
+    4. acc += dt * ts                     ← 累加器也随缩放
+    5. while (acc >= state.tickMs && state.alive && guard < 4)
+         acc -= tickMs；gameNow += tickMs
+         state = step(state,{now:gameNow})
+         state = powerups.maybeSpawn(state)   ← 道具掉落
+         state = dispatchEvents(state)        ← 音效/粒子/特效
+         guard += 1；若死亡 → endGame() 并 break
+    单帧最多追 4 个 tick（guard<4）防卡顿
+
+### 第四步：修正一处语义误导
+
+flow-collide → flow-eat 原来画成两个独立阶段串联。实际上它们在 step() 同一个函数内顺序执行：碰撞未命中才继续吃箱判定。已把标题改为「碰撞? （step 内分支 1）」「吃箱? （step 内分支 2）」并在 body 注明。
+
+### 校验
+
+两级脚本：
+1. 函数名 + 行号是否在源码存在 → 8/8 通过
+2. 行号指向的内容是否真是所述函数 → 逐条比对首尾行：
+   main.js L156 = function startGame()
+   main.js L195 = function loop(now)
+   engine.js L182 = export function step(state, input = {})
+   main.js L175 = function endGame()
+   main.js L220 = const t = state.alive ? ...
+
+流程走向也核对：start→input→tick→move→collide→eat→render→tick（回流）成立，collide→over 是分支，over→start 是重开。
+
