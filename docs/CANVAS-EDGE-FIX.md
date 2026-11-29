@@ -646,3 +646,80 @@ engine（2 个，覆盖道具分支）
 「行覆盖 100%」是个容易骗人的指标。stats.js 曾经行覆盖满分、
 分支只覆盖 44% —— 所有损坏数据的降级逻辑从未被验证过。
 新增功能时应当同时看分支覆盖率，而不只看行。
+
+## 第九轮：补上「从未被测试加载」的模块（2026-11-30）
+
+上一轮补了分支覆盖，本轮发现更基础的问题：有 4 个模块从来没被任何测试 import 过，
+在覆盖率报告里根本不出现 —— 未测模块不进分母，所以总覆盖率数字是虚高的。
+
+### 审计：4 个模块 769 行零测试
+
+| 模块 | 行数 | 状态 |
+|---|---|---|
+| main.js | 337 | 无测试（依赖 DOM 事件流，留待后续） |
+| render.js | 274 | 无测试 |
+| iso.js | 85 | 无测试 |
+| powerup.js | 73 | 无测试 |
+
+合计 769 行，占源码一半以上。此前覆盖率报「行 99.41%」时，
+分母里根本没有这四个文件。
+
+### 本轮补了 3 个（main.js 除外）
+
+test/powerup-iso.test.mjs — 13 个用例
+
+powerup.js 覆盖：
+- prune 清理过期道具、保留未过期的
+- 达上限 MAX=2 时不再生成
+- rng >= SPAWN_CHANCE 不生成；rng < CHANCE 生成
+- 生成的避开蛇身/箱子、带 POWERUP_LIFETIME 时限、类型合法
+- 盘面占满（无空位）时不生成
+- collect 命中移除并返回 / 未命中返回 null 且 state 不变
+
+iso.js 覆盖：
+- gridToScreen 严格验证 (gx-gy)*TILE*ISO.X 与 (gx+gy)*TILE*ISO.Y，5 组坐标
+- 无 cfg 时默认值 40/0.9/0.45
+- shade 调整 RGB 并在 0..255 边界 clamp
+- drawIsoTile height=0 只画顶面（1 次 fill）、height>0 画两侧面+顶面（3 次 fill）
+- 无 cfg 不抛错
+
+test/render.test.mjs — 10 个用例
+
+用 mock 2D context + window mock 验证 render.js：
+- createRenderer 返回 draw/resize/setState/setParticles/setFx
+- resize 按 devicePixelRatio 做 setTransform（dpr 上限 2）
+- draw 完整一帧实测：clearRect 1 · beginPath 285 · moveTo 284 · lineTo 840 · fill 281
+- setFx 后产生震屏 translate
+- setParticles 后委托粒子 draw 一次
+- 无粒子 / 死亡状态不抛错
+- setState 更新内部状态
+- FRENZY 态触发 lerpColor 颜色插值
+- 场上道具时绘制光晕（arc + 44 透度后缀）
+- timeScale<1 时绘制红色径向渐变晕影
+
+### 结果
+
+| 模块 | 之前 | 之后（行/分支/函数） |
+|---|---|---|
+| iso.js | 未测 | 100% / 100% / 100% |
+| powerup.js | 未测 | 100% / 83.33% / 100% |
+| render.js | 未测 | 100% / 81.48% / 100% |
+
+测试数 44 → 67，全部通过。
+
+### 一个必须说明的统计陷阱
+
+把 render.js（274 行）纳入统计后，总覆盖率从「行 99.41% / 函数 96.68%」
+变成「行 98.05% / 函数 90.81%」，看起来是退步，实际是口径变化：
+之前这四个模块不在分母里。补完 render 测试后又回到
+「行 99.53% / 分支 91.49% / 函数 92.20」。
+
+教训：看覆盖率必须同时看「被测文件清单」，
+否则未测文件会凭空抬高百分比。本轮之后仅剩 main.js 未测。
+
+### 剩余
+
+main.js 337 行仍未测。它的问题是模块顶层就执行
+document.getElementById / canvas.getContext / window.addEventListener，
+直接 import 会崩。要测它需要先做依赖注入重构（把 DOM 访问收进工厂函数），
+属于代码结构调整，不应在「补测试」这一轮里顺手做，留待单独评估。
