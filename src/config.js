@@ -78,6 +78,13 @@ export const CONFIG = {
     ICE: { id: 'ICE', label: '冰封', color: '#93c5fd', duration: 3000, tickFactor: 1.6 },
   },
 
+  /** 道具生成概率（每 tick） */
+  POWERUP_SPAWN_CHANCE: 0.06,
+  /** 场上同时存在的道具上限 */
+  FIELD_POWERUP_MAX: 2,
+  /** 场上道具存活时限 ms */
+  POWERUP_LIFETIME: 8000,
+
   /** 难度曲线参数 */
   DIFFICULTY: {
     /** 最高等级 */

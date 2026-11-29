@@ -4,9 +4,9 @@
  * 游戏核心引擎（纯函数，无 DOM 依赖，可在 node 下 import 测试）。
  *
  * 导出符号：
- *   createGame(cfg)      → 初始 state（蛇长 4，朝 +x，放置箱子/道具）
+ *   createGame(cfg)      → 初始 state（蛇长 4，朝 +x，放置箱子）
  *   step(state, input)   → 推进一个 tick，返回新 state（不修改入参）
- *   placeBox(state)      → 补满至多 3 个箱子（避开蛇身），返回新 state
+ *   placeBox(state)      → 补满至多 3 个箱子（避开蛇身/道具），返回新 state
  *   setDir(state, dir)   → 设定下一方向（禁 180 回头），返回新 state
  *   isCollision(state, cell) → cell 是否撞墙/撞自身
  *
@@ -14,7 +14,8 @@
  *   - 网格 16x16，蛇初始长度 4，初始朝 +x
  *   - 每 tick 移动一格；吃箱 → 身体+1、分数+10；未吃 → 尾部不保留
  *   - 撞墙或撞自己 = 死亡（alive=false, deathCause='wall'|'self'）
- *   - 同时最多 3 个箱子在场，箱子不生成在蛇身上
+ *   - 同时最多 3 个箱子在场，箱子不生成在蛇身/道具上
+ *   - 道具生成/拾取归 src/powerup.js 负责（见 main.js 每 tick 调用 maybeSpawn）
  *   - powerup：SPEED(临时加速) / SHIELD(免死一次) / BOMB(清场+加分) / ICE(临时减速)
  * ----------------------------------------------------------------
  */
@@ -121,14 +122,12 @@ export function placeBox(state) {
   const cfg = state.cfg;
   const rng = state.rng ?? Math.random;
   const maxBoxes = cfg.MAX_BOXES ?? 3;
-  const pwMax = cfg.FIELD_POWERUP_MAX ?? 1;
-  const pwChance = cfg.POWERUP_SPAWN_CHANCE ?? 0.18;
 
   const occupied = new Set();
   const mark = (arr) => arr.forEach((c) => occupied.add(c.x + ',' + c.y));
   mark(state.snake);
   mark(state.boxes);
-  mark(state.fieldPowerups);
+  mark(state.fieldPowerups); // 避免箱子压到已有道具
 
   const freeCells = () => {
     const free = [];
@@ -149,19 +148,7 @@ export function placeBox(state) {
     occupied.add(cell.x + ',' + cell.y);
   }
 
-  const fieldPowerups = [...state.fieldPowerups];
-  if (fieldPowerups.length < pwMax && rng() < pwChance) {
-    const free = freeCells();
-    if (free.length > 0) {
-      const cell = free[Math.floor(rng() * free.length)];
-      const types = Object.keys(cfg.POWERUP_TYPES);
-      const type = types[Math.floor(rng() * types.length)];
-      fieldPowerups.push({ ...cell, type });
-      occupied.add(cell.x + ',' + cell.y);
-    }
-  }
-
-  return { ...state, boxes, fieldPowerups };
+  return { ...state, boxes };
 }
 
 /* ----------------------------------------------------------------
