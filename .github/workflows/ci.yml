@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [18.x, 20.x, 22.x]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Show environment
+        run: |
+          node -v
+          npm -v
+      - name: Test
+        run: npm test
+      - name: Syntax check
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            node --check "$f" || fail=1
+          done < <(find src test scripts -name '*.js' -o -name '*.mjs')
+          exit $fail
+
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      # 覆盖率门禁：防止后续改动悄悄拉低覆盖。
+      # 阈值按实测值留 1-2 个百分点余量（覆盖率本身有小幅波动）。
+      - name: Coverage gate
+        run: |
+          node --test --experimental-test-coverage test/*.test.mjs > /tmp/cov.log 2>&1 || true
+          grep "all files" /tmp/cov.log || { echo "找不到覆盖率汇总行"; exit 1; }
+          read LINE BRANCH FUNC <<< $(awk -F'|' '/all files/ {gsub(/ /,"",$2);gsub(/ /,"",$3);gsub(/ /,"",$4); print $2, $3, $4}' /tmp/cov.log)
+          echo "行=$LINE  分支=$BRANCH  函数=$FUNC"
+          fail=0
+          awk -v v="$LINE"   'BEGIN{exit !(v >= 98.0)}' || { echo "✗ 行覆盖 $LINE < 98.0"; fail=1; }
+          awk -v v="$BRANCH" 'BEGIN{exit !(v >= 91.0)}' || { echo "✗ 分支覆盖 $BRANCH < 91.0"; fail=1; }
+          awk -v v="$FUNC"   'BEGIN{exit !(v >= 85.0)}' || { echo "✗ 函数覆盖 $FUNC < 85.0"; fail=1; }
+          [ $fail -eq 0 ] && echo "✓ 覆盖率达标"
+          exit $fail
+
+  browser-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      # 真实浏览器冒烟：node:test 的用例全部基于 DOM/Canvas mock，
+      # 证明不了「浏览器能加载 ES module 链 → 执行 main.js → 渲染首帧」。
+      # import 路径写错、模块循环依赖、顶层抛错，mock 测试都发现不了。
+      - name: Install Chromium
+        run: npx --yes playwright@1.49.0 install --with-deps chromium
+        # 说明 Chromium 实际路径给脚本用
+      - name: Locate Chromium
+        run: |
+          CHROME=$(find "$HOME/.cache/ms-playwright" -name chrome -type f -path '*chrome-linux*' | head -1)
+          echo "找到: $CHROME"
+          echo "CHROME_PATH=$CHROME" >> $GITHUB_ENV
+      - name: Start static server
+        run: |
+          python3 -m http.server 8080 &
+          sleep 2
+          curl -sf http://127.0.0.1:8080/index.html > /dev/null
+      - name: Browser smoke test
+        run: node scripts/browser-smoke.mjs http://127.0.0.1:8080/index.html
+
+  browser-play-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      # 比 browser-smoke 更进一步：真的点击、真的等 rAF、真的读 canvas 像素。
+      # browser-smoke 只验证「加载时 JS 没报错」，这个验证「点下去能玩」。
+      # 能发现 mock 测试和 dump-dom 都看不到的问题：DPR 缩放、rAF 循环、
+      # canvas 真被绘制、点击后状态机切换、蛇真的在动。
+      - name: Install Chromium
+        run: npx --yes playwright@1.49.0 install --with-deps chromium
+      - name: Start static server
+        run: |
+          python3 -m http.server 8080 &
+          sleep 2
+          curl -sf http://127.0.0.1:8080/index.html > /dev/null
+      - name: Start Chromium with CDP
+        run: |
+          CHROME=$(find "$HOME/.cache/ms-playwright" -name chrome -type f -path '*chrome-linux*' | head -1)
+          echo "Chromium: $CHROME"
+          "$CHROME" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
+            --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile about:blank > /tmp/chrome.log 2>&1 &
+          # 等 CDP 端点就绪
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9222/json/version > /dev/null; then
+              echo "CDP 就绪"; break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:9222/json/version > /dev/null
+      - name: Browser play smoke test
+        run: node scripts/browser-play-smoke.mjs http://127.0.0.1:9222 http://127.0.0.1:8080/index.html
+      # 触屏操控：mock 只能验证「不抛错」，验证不了「滑动真的改变方向」。
+      # 这里在真实 Chromium 派发真实 TouchEvent，再用 canvas 像素反推蛇头
+      # 位置是否朝预期方向移动 —— 这是 review-touch 节点长期缺的那一项。
+      - name: Browser touch smoke test
+        run: node scripts/browser-touch-smoke.mjs http://127.0.0.1:9222 http://127.0.0.1:8080/index.html
